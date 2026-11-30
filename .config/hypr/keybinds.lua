@@ -250,7 +250,10 @@ bind.register("XF86MonBrightnessDown", "brightnessctl -e4 -n2 set 5%-", { repeat
 bind.register(main("CTRL + up"), volume.raise, { repeating = true, locked = true })
 bind.register(main("CTRL + down"), volume.lower, { repeating = true, locked = true })
 bind.register(main("CTRL + End"), volume.mute, { repeating = true, locked = true })
-bind.register(main("CTRL + A"), volume.toggle_mixer)
+bind.register(main("CTRL + A"), volume.toggle_mixer, {
+	predicate = waybar_hold_allowed,
+	on_false = volume.toggle_mixer_at_screen_edge,
+})
 
 -- Media controls
 bind.register("XF86AudioNext", "playerctl next", { locked = true })

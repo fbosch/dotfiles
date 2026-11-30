@@ -20,6 +20,7 @@ import {
 	type AudioRow,
 	type AudioSnapshot,
 } from "./model";
+import type { AudioMixerPlacement } from "./request";
 
 export interface AudioMixerViewActions {
 	onHide: () => void;
@@ -94,7 +95,7 @@ export class AudioMixerView {
 			) as Astal.Window;
 		});
 	}
-	show(): void {
+	show(placement: AudioMixerPlacement = "waybar"): void {
 		this.create();
 		if (!this.#win) return;
 		try {
@@ -103,6 +104,7 @@ export class AudioMixerView {
 		} catch (cause) {
 			console.error("Failed to resolve audio mixer trigger monitor:", cause);
 		}
+		this.#win.get_child()?.set_margin_bottom(placement === "screen-edge" ? 4 : 53);
 		this.#win.set_visible(true);
 	}
 	hide(): void {

@@ -10,7 +10,7 @@ import {
 	type AudioMixerTab,
 	type AudioSnapshot,
 } from "./model";
-import type { AudioMixerPreparationSource } from "./request";
+import type { AudioMixerPlacement, AudioMixerPreparationSource } from "./request";
 
 export interface AudioMixerControllerOptions {
 	createBackend?: (
@@ -31,6 +31,7 @@ export class AudioMixerController {
 	#showPending = false;
 	#shutdownSignalId = 0;
 	#waybarSource = 0;
+	#placement: AudioMixerPlacement = "waybar";
 	#snapshot = emptySnapshot("Audio backend unavailable", "unavailable");
 	#backend: AudioBackend;
 	#view: AudioMixerView;
@@ -53,7 +54,7 @@ export class AudioMixerController {
 			}
 			if (this.#showPending === false) return;
 			this.#showPending = false;
-			this.#view.show();
+			this.#view.show(this.#placement);
 			this.#scheduleWaybarSignal();
 		});
 		this.#view = (
@@ -98,12 +99,13 @@ export class AudioMixerController {
 	isVisible(): boolean {
 		return this.#visible;
 	}
-	show(): void {
+	show(placement: AudioMixerPlacement = "waybar"): void {
+		this.#placement = placement;
 		this.#preparationClaims.clear();
 		this.#visible = true;
 		this.#backend.setActive(true);
 		if (this.#backendReady) {
-			this.#view.show();
+			this.#view.show(this.#placement);
 			this.#backend.refresh();
 			this.#scheduleWaybarSignal();
 			return;
@@ -136,9 +138,9 @@ export class AudioMixerController {
 		if (this.#preparationClaims.hasClaims() === false)
 			this.#backend.setActive(false);
 	}
-	toggle(): string {
+	toggle(placement?: AudioMixerPlacement): string {
 		if (this.#visible) this.hide();
-		else this.show();
+		else this.show(placement);
 		return this.#visible ? "shown" : "hidden";
 	}
 	setTab(tab: AudioMixerTab): void {
@@ -160,6 +162,10 @@ export class AudioMixerController {
 	}
 
 	#scheduleWaybarSignal(): void {
+		if (this.#placement === "screen-edge") {
+			this.#cancelWaybarSignal();
+			return;
+		}
 		if (this.#waybarSource !== 0) return;
 		this.#waybarSource = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
 			this.#waybarSource = 0;

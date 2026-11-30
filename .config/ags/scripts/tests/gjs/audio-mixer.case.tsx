@@ -1,3 +1,4 @@
+import app from "ags/gtk4/app";
 import { AudioMixerController } from "@/components/audio-mixer/controller";
 import { AudioMixerView } from "@/components/audio-mixer/audio-mixer-view";
 import GLib from "gi://GLib?version=2.0";
@@ -143,6 +144,44 @@ test("Audio Mixer view creates, renders, switches tabs, hides, and disposes", ()
 	view.hide();
 	view.dispose();
 	assert(view.isCreated === false, "view was not disposed");
+});
+
+test("Audio Mixer opens at the screen edge without revealing Waybar", async () => {
+	let applySnapshot = (_snapshot: ReturnType<typeof emptySnapshot>) => {};
+	const signals: string[] = [];
+	const controller = new AudioMixerController({
+		createBackend: (nextSnapshot) => {
+			applySnapshot = nextSnapshot;
+			return fakeBackend();
+		},
+		signalWaybar: () => signals.push("show"),
+	});
+	const handle = createRequestHandler(controller);
+	const toggleAtEdge = '{"action":"toggle","placement":"screen-edge"}';
+	const toggle = '{"action":"toggle"}';
+	const bottomMargin = () =>
+		app.get_window("audio-mixer-widget")?.get_child()?.get_margin_bottom();
+
+	controller.init();
+	try {
+		assert(request(handle, toggleAtEdge) === "shown", "edge toggle failed");
+		applySnapshot(emptySnapshot("", "ready"));
+		assert(bottomMargin() === 4, "cold mixer left space for hidden Waybar");
+		await flushIdle();
+		assert(signals.length === 0, "edge placement revealed Waybar");
+
+		assert(request(handle, toggleAtEdge) === "hidden", "edge toggle did not close the mixer");
+		assert(request(handle, toggle) === "shown", "desktop toggle failed");
+		assert(bottomMargin() === 53, "desktop mixer did not leave room for Waybar");
+		await flushIdle();
+		assert(signals.join(",") === "show", "desktop toggle did not reveal Waybar");
+
+		assert(request(handle, toggle) === "hidden", "desktop toggle did not close the mixer");
+		assert(request(handle, toggleAtEdge) === "shown", "warm edge toggle failed");
+		assert(bottomMargin() === 4, "warm mixer kept the desktop bottom margin");
+	} finally {
+		controller.teardown();
+	}
 });
 
 test("Audio Mixer prepares its view and defers Waybar signaling", async () => {
