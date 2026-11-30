@@ -44,7 +44,7 @@
 
   "custom/startbutton": {
     "format": "",
-    "on-click": "ags request -i ags-bundled start-menu '{\"action\":\"toggle\"}'",
+    "on-click": "ags request -i ags-bundled start-menu '{\"action\":\"toggle\",\"placement\":\"waybar\"}'",
     "on-hover": "ags request -i ags-bundled start-menu '{\"action\":\"prepare\",\"source\":\"waybar:startbutton\",\"sequence\":{sequence}}'",
     "on-hover-lost": "ags request -i ags-bundled start-menu '{\"action\":\"release\",\"source\":\"waybar:startbutton\",\"sequence\":{sequence}}'",
     "tooltip": false
@@ -198,7 +198,7 @@
     "interval": 1,
     "align": 1,
     "justify": "right",
-    "on-click": "ags request -i ags-bundled calendar-widget '{\"action\":\"toggle\"}'",
+    "on-click": "ags request -i ags-bundled calendar-widget '{\"action\":\"toggle\",\"placement\":\"waybar\"}'",
     "on-hover": "ags request -i ags-bundled calendar-widget '{\"action\":\"prepare\",\"source\":\"waybar:clock\",\"sequence\":{sequence}}'",
     "on-hover-lost": "ags request -i ags-bundled calendar-widget '{\"action\":\"release\",\"source\":\"waybar:clock\",\"sequence\":{sequence}}'",
     "tooltip": false

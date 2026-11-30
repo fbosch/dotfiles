@@ -19,7 +19,10 @@ const profileState: ProfileState = {
 };
 
 test("Start Menu handles its complete request lifecycle", () => {
-	const controller = new StartMenuController({ showWaybar: () => {} });
+	const signals: string[] = [];
+	const controller = new StartMenuController({
+		showWaybar: () => signals.push("show"),
+	});
 	const handleRequest = createRequestHandler(controller);
 	controller.init();
 
@@ -72,6 +75,11 @@ test("Start Menu handles its complete request lifecycle", () => {
 		);
 		assert(controller.isVisible(), "show did not update machine state");
 		assert(
+			app.get_window("start-menu")?.get_child()?.get_margin_bottom() === 4,
+			"direct open reserved Waybar clearance",
+		);
+		assert(signals.length === 0, "direct open revealed Waybar");
+		assert(
 			request(handleRequest, [JSON.stringify({ action: "refresh" })]) ===
 				"refreshed",
 			"refresh request failed",
@@ -82,10 +90,15 @@ test("Start Menu handles its complete request lifecycle", () => {
 			"visible toggle did not hide",
 		);
 		assert(
-			request(handleRequest, [JSON.stringify({ action: "toggle" })]) ===
+			request(handleRequest, ['{"action":"toggle","placement":"waybar"}']) ===
 				"shown",
 			"hidden toggle did not show",
 		);
+		assert(
+			app.get_window("start-menu")?.get_child()?.get_margin_bottom() === 54,
+			"Waybar open lost its clearance",
+		);
+		assert(signals.join(",") === "show", "Waybar open did not signal Waybar");
 		assert(
 			request(handleRequest, [JSON.stringify({ action: "hide" })]) === "hidden",
 			"hide request failed",

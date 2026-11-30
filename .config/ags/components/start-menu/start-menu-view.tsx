@@ -9,6 +9,7 @@ import type {
 } from "@/services/profile-state";
 import { getPointerMonitor } from "@/services/pointer-monitor";
 import { bindGamingOpacity } from "@/services/gaming-opacity";
+import type { TaskbarPlacement } from "@/services/taskbar-placement";
 import {
 	defaultMenuItems,
 	type MenuIntentSource,
@@ -134,7 +135,7 @@ export class StartMenuView {
 		});
 	}
 
-	show(): void {
+	show(placement: TaskbarPlacement): void {
 		this.create();
 		if (!this.#win) return;
 		try {
@@ -143,6 +144,7 @@ export class StartMenuView {
 		} catch (error) {
 			console.error("Failed to resolve Start Menu trigger monitor:", error);
 		}
+		this.#win.get_child()?.set_margin_bottom(placement === "waybar" ? 54 : 4);
 		this.#win.set_visible(true);
 		if (this.#win.get_focus()) this.#win.set_focus(null);
 		for (const button of this.#menuItemButtons.values()) {

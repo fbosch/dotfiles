@@ -1,3 +1,4 @@
+import app from "ags/gtk4/app";
 import type {
 	CalendarBackend,
 	CalendarBackendOptions,
@@ -126,6 +127,39 @@ test("Calendar Widget handles its complete request lifecycle", () => {
 	}
 });
 
+test("Calendar Widget only reserves space and signals Waybar for Waybar opens", () => {
+	const signals: string[] = [];
+	const controller = new CalendarController({
+		createBackend: () => ({
+			init() {},
+			refresh: () => false,
+			stop() {},
+			cooldown() {},
+		}),
+		signalWaybar: () => signals.push("show"),
+	});
+	const handle = createRequestHandler(controller);
+	const bottomMargin = () =>
+		app.get_window("calendar-widget")?.get_child()?.get_margin_bottom();
+
+	controller.init();
+	try {
+		assert(request(handle, ['{"action":"show"}']) === "shown", "direct open failed");
+		assert(bottomMargin() === 4, "direct open reserved Waybar clearance");
+		assert(signals.length === 0, "direct open revealed Waybar");
+		request(handle, ['{"action":"hide"}']);
+
+		assert(
+			request(handle, ['{"action":"toggle","placement":"waybar"}']) === "shown",
+			"Waybar open failed",
+		);
+		assert(bottomMargin() === 53, "Waybar open lost its clearance");
+		assert(signals.join(",") === "show", "Waybar open did not signal Waybar");
+	} finally {
+		controller.teardown();
+	}
+});
+
 test("Calendar Widget view creates, renders, updates, and disposes", () => {
 	const model = initialCalendarModel(new Date(2026, 4, 14));
 	let visible = false;
@@ -151,7 +185,7 @@ test("Calendar Widget view creates, renders, updates, and disposes", () => {
 	view.render(model);
 	view.updateSelection(new Date(2026, 4, 20));
 	visible = true;
-	view.show();
+	view.show("screen-edge");
 	view.hide();
 	view.dispose();
 	assert(view.isCreated === false, "calendar view was not disposed");

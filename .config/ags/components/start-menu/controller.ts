@@ -23,6 +23,7 @@ import {
 	getRecentDocuments,
 	openRecentDocument,
 } from "@/services/recent-documents";
+import type { TaskbarPlacement } from "@/services/taskbar-placement";
 import { aboutThisPCLifecycle } from "@/components/about-this-pc/lifecycle";
 import type { AboutThisPCPreparationSource } from "@/components/about-this-pc/isolated-component";
 import { openUtility, prepareUtility } from "@/services/utility-manager";
@@ -161,15 +162,15 @@ export class StartMenuController {
 		return this.#actor?.getSnapshot().hasTag("menu-visible") === true;
 	}
 
-	show(): void {
+	show(placement: TaskbarPlacement = "screen-edge"): void {
 		this.#preparationClaims.clear();
 		const mark = perf.start("start-menu", "showMenu");
 		let ok = true;
 		let error: string | undefined;
 		try {
 			this.#prepareView();
-			this.#view.show();
-			this.#showWaybar();
+			this.#view.show(placement);
+			if (placement === "waybar") this.#showWaybar();
 			this.actor.send({ type: "SHOW" });
 		} catch (cause) {
 			ok = false;
@@ -200,12 +201,12 @@ export class StartMenuController {
 		this.#view.hide();
 	}
 
-	toggle(): string {
+	toggle(placement?: TaskbarPlacement): string {
 		if (this.isVisible()) {
 			this.hide();
 			return "hidden";
 		}
-		this.show();
+		this.show(placement);
 		return "shown";
 	}
 

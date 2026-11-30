@@ -39,15 +39,15 @@ function dispatch(
 ): string {
 	return match(request)
 		.returnType<string>()
-		.with({ action: "show" }, () => {
-			controller.show();
+		.with({ action: "show" }, ({ placement }) => {
+			controller.show(placement);
 			return "shown";
 		})
 		.with({ action: "hide" }, () => {
 			controller.hide();
 			return "hidden";
 		})
-		.with({ action: "toggle" }, () => controller.toggle())
+		.with({ action: "toggle" }, ({ placement }) => controller.toggle(placement))
 		.with({ action: "is-visible" }, () =>
 			controller.isVisible() ? "true" : "false",
 		)

@@ -5,6 +5,7 @@ import Gtk from "gi://Gtk?version=4.0";
 import { bindGamingOpacity } from "@/services/gaming-opacity";
 import { perf } from "@/services/performance-monitor";
 import { getPointerMonitor } from "@/services/pointer-monitor";
+import type { TaskbarPlacement } from "@/services/taskbar-placement";
 import {
 	buildCalendarDays,
 	eventTooltip,
@@ -120,9 +121,10 @@ export class CalendarView {
 		) as Astal.Window;
 	}
 
-	show(): void {
+	show(placement: TaskbarPlacement): void {
 		this.create();
 		this.#setTriggerMonitor();
+		this.#win?.get_child()?.set_margin_bottom(placement === "waybar" ? 53 : 4);
 		this.#win?.set_visible(true);
 	}
 

@@ -28,16 +28,16 @@ export function createRequestHandler(controller: CalendarController) {
 			respond(
 				match(calendarRequest)
 					.returnType<string>()
-					.with({ action: "show" }, () => {
-						controller.show();
+					.with({ action: "show" }, ({ placement }) => {
+						controller.show(placement);
 						return "shown";
 					})
 					.with({ action: "hide" }, () => {
 						controller.hide();
 						return "hidden";
 					})
-					.with({ action: "toggle" }, () => {
-						controller.toggle();
+					.with({ action: "toggle" }, ({ placement }) => {
+						controller.toggle(placement);
 						return controller.isVisible ? "shown" : "hidden";
 					})
 					.with({ action: "is-visible" }, () =>

@@ -2,6 +2,7 @@ import app from "ags/gtk4/app";
 import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
 import { createPreparationIntentClaims } from "@/services/preparation-intent";
+import type { TaskbarPlacement } from "@/services/taskbar-placement";
 import { showWaybar } from "@/services/waybar-control";
 import {
 	createCalendarBackend,
@@ -83,12 +84,13 @@ export class CalendarController {
 		this.#backend.init();
 	}
 
-	show(): void {
+	show(placement: TaskbarPlacement = "screen-edge"): void {
 		this.#preparationClaims.clear();
 		this.#cancelHiddenTeardown();
-		this.#view.show();
+		this.#view.show(placement);
 		this.#visible = true;
 		if (!this.#backend.refresh()) this.#view.render(this.#model);
+		if (placement !== "waybar") return;
 		try {
 			this.#signalWaybar();
 		} catch (error) {
@@ -125,12 +127,12 @@ export class CalendarController {
 		this.#scheduleHiddenTeardown();
 	}
 
-	toggle(): void {
+	toggle(placement?: TaskbarPlacement): void {
 		const nowMs = GLib.get_monotonic_time() / 1000;
 		if (nowMs - this.#lastToggleAtMs < toggleDebounceMs) return;
 		this.#lastToggleAtMs = nowMs;
 		if (this.#visible) this.hide();
-		else this.show();
+		else this.show(placement);
 	}
 
 	previousMonth(): void {
