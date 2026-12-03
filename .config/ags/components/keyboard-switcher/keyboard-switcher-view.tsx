@@ -1,4 +1,5 @@
 import { Astal } from "ags/gtk4";
+import Cairo from "cairo";
 import GLib from "gi://GLib?version=2.0";
 import Gtk from "gi://Gtk?version=4.0";
 import { bindGamingOpacity } from "@/services/gaming-opacity";
@@ -83,11 +84,16 @@ export class KeyboardSwitcherView {
 	#createWindow(layouts: string[], size: KeyboardSwitcherSize): void {
 		this.#currentLayouts = [...layouts];
 		this.#currentSize = size;
-		this.#win = new Astal.Window({
+		const window = new Astal.Window({
 			name: "keyboard-layout-switcher",
 			namespace: "ags-layout-switcher",
 			visible: false,
 		});
+		window.connect("realize", () => {
+			// Keep the indicator visible without intercepting clicks on the window underneath.
+			window.get_surface()?.set_input_region(new Cairo.Region());
+		});
+		this.#win = window;
 		this.#win.set_anchor(Astal.WindowAnchor.NONE);
 		this.#win.set_layer(Astal.Layer.OVERLAY);
 		this.#win.set_exclusivity(Astal.Exclusivity.NORMAL);
