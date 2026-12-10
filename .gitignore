@@ -6,6 +6,7 @@
 .repos/**/*
 .serena/
 node_modules
+.pnpm-store/
 storybook-static
 ./TODO.md
 .devenv
