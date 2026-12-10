@@ -5,7 +5,7 @@ import Gtk from "gi://Gtk?version=4.0";
 import { resolveAppIcon, type IconRef } from "@/services/app-icons";
 import { queryHyprlandJson } from "@/services/hyprland-ipc";
 import { perf } from "@/services/performance-monitor";
-import { displayName, getNumber, getText } from "./model";
+import { getNumber, getText } from "./model";
 
 interface HyprlandClient {
 	class?: string;
@@ -19,10 +19,6 @@ const inspectionCacheTtlMs = 30 * 1000;
 let iconTheme: Gtk.IconTheme | null = null;
 let hyprClients: { timestampMs: number; clients: HyprlandClient[] } | null =
 	null;
-let wpctlStatus: {
-	timestampMs: number;
-	streams: Array<{ id: number; name: string }>;
-} | null = null;
 const inspections = new Map<
 	number,
 	{ timestampMs: number; properties: Record<string, string> | null }
@@ -48,8 +44,9 @@ function inspect(id: number): Record<string, string> | null {
 			const match = line.match(/^\s*\*?\s*([a-zA-Z0-9_.-]+)\s*=\s*"(.*)"\s*$/);
 			if (match) properties[match[1]] = match[2];
 		}
-		inspections.set(id, { timestampMs: nowMs, properties });
-		return properties;
+		const result = Object.keys(properties).length ? properties : null;
+		inspections.set(id, { timestampMs: nowMs, properties: result });
+		return result;
 	} catch (cause) {
 		ok = false;
 		error = String(cause);
@@ -60,80 +57,14 @@ function inspect(id: number): Record<string, string> | null {
 	}
 }
 
-function streams(): Array<{ id: number; name: string }> {
-	if (wpctlStatus && now() - wpctlStatus.timestampMs < dynamicCacheTtlMs)
-		return wpctlStatus.streams;
-	const mark = perf.start("audio-mixer-widget", "wpctlStatus");
-	let ok = true;
-	let error: string | undefined;
-	try {
-		const [, stdout] = GLib.spawn_command_line_sync("wpctl status");
-		if (!stdout) return [];
-		const result: Array<{ id: number; name: string }> = [];
-		let inStreams = false;
-		for (const line of new TextDecoder().decode(stdout).split("\n")) {
-			if (line.includes("Streams:")) {
-				inStreams = true;
-				continue;
-			}
-			if (inStreams && /^\S/.test(line)) break;
-			const match = inStreams
-				? line.match(/^\s*(\d+)\.\s+([^<>\[]+?)\s*$/)
-				: null;
-			if (match && Number.isFinite(Number(match[1])) && match[2].trim())
-				result.push({ id: Number(match[1]), name: match[2].trim() });
-		}
-		wpctlStatus = { timestampMs: now(), streams: result };
-		return result;
-	} catch (cause) {
-		ok = false;
-		error = String(cause);
-		return wpctlStatus?.streams ?? [];
-	} finally {
-		mark.end(ok, error);
+function propertiesFor(object: unknown): Record<string, string> | null {
+	for (const key of ["id", "node_id", "bound_id"]) {
+		const id = getNumber(object, [key]);
+		if (id === undefined) continue;
+		const properties = inspect(Math.round(id));
+		if (properties) return properties;
 	}
-}
-
-function propertiesFor(object: any): Record<string, string> | null {
-	for (const id of ["id", "node_id", "bound_id"].map((key) =>
-		getNumber(object, [key]),
-	))
-		if (id !== undefined) {
-			const result = inspect(Math.round(id));
-			if (result) return result;
-		}
-	const names = new Set(
-		[
-			displayName(object, ""),
-			getText(object, ["name", "node.name", "application.name"]) ?? "",
-		]
-			.map((name) => name.trim())
-			.filter(Boolean),
-	);
-	for (const stream of streams())
-		if (names.has(stream.name)) {
-			const result = inspect(stream.id);
-			if (result) return result;
-		}
 	return null;
-}
-
-function processId(object: any): number | undefined {
-	const direct = getNumber(object, [
-		"application.process.id",
-		"application_process_id",
-		"process_id",
-		"pid",
-	]);
-	if (direct !== undefined) return Math.round(direct);
-	const properties = propertiesFor(object);
-	const pid = Number(properties?.["application.process.id"]);
-	if (Number.isFinite(pid)) return Math.round(pid);
-	const clientId = Number(properties?.["client.id"]);
-	const clientPid = Number.isFinite(clientId)
-		? Number(inspect(Math.round(clientId))?.["application.process.id"])
-		: Number.NaN;
-	return Number.isFinite(clientPid) ? Math.round(clientPid) : undefined;
 }
 
 function clients(): HyprlandClient[] {
@@ -175,12 +106,12 @@ function ancestors(pid: number): Set<number> {
 		if (result.has(current)) break;
 		result.add(current);
 		try {
-			const [, contents] = Gio.File.new_for_path(
+			const contents: Uint8Array | null = Gio.File.new_for_path(
 				`/proc/${current}/stat`,
-			).load_contents(null);
+			).load_contents(null)[1];
 			const text = contents ? new TextDecoder().decode(contents) : "";
 			const end = text.lastIndexOf(")");
-			const parent = Number(
+			const parent: number = Number(
 				end < 0 ? Number.NaN : text.slice(end + 2).split(" ")[1],
 			);
 			current =
@@ -192,11 +123,38 @@ function ancestors(pid: number): Set<number> {
 	return result;
 }
 
-export function resolveStreamIcon(object: any): {
+export function resolveStreamMetadata(object: unknown): {
 	icon: IconRef | null;
-	title?: string;
+	name?: string;
+	appKey?: string;
 } {
-	const pid = processId(object);
+	// A similarly named stream can belong to a different app; inspect only known IDs.
+	const node = propertiesFor(object);
+	const clientId = getNumber(node, ["client.id"]);
+	const owner = clientId === undefined ? null : inspect(Math.round(clientId));
+	const appProperty = (keys: string[]) =>
+		getText(object, keys) ?? getText(node, keys) ?? getText(owner, keys);
+	const pid =
+		getNumber(object, [
+			"application.process.id",
+			"application_process_id",
+			"process_id",
+			"pid",
+		]) ??
+		getNumber(node, ["application.process.id"]) ??
+		getNumber(owner, ["application.process.id"]);
+	const appId = appProperty([
+		"application.id",
+		"pipewire.access.portal.app_id",
+		"application_id",
+		"app_id",
+	]);
+	const appName = appProperty(["application.name", "application_name", "app_name"]);
+	const binary = appProperty([
+		"application.process.binary",
+		"application_process_binary",
+		"binary",
+	]);
 	let client: HyprlandClient | null = null;
 	if (pid !== undefined) {
 		const allClients = clients();
@@ -218,34 +176,26 @@ export function resolveStreamIcon(object: any): {
 			const display = Gdk.Display.get_default();
 			iconTheme = display ? Gtk.IconTheme.get_for_display(display) : null;
 		}
-		const properties = propertiesFor(object);
+		const windowClass = client?.initialClass?.trim() || client?.class?.trim();
+		const appKey = appId
+			? `id:${appId}`
+			: binary
+				? `binary:${JSON.stringify([binary, appName])}`
+				: windowClass ? `class:${windowClass}` : undefined;
 		const candidates = Array.from(
 			new Set(
 				[
+					appId,
+					appName,
+					binary,
+					client?.initialClass,
+					client?.class,
 					client?.title,
 					client?.initialTitle,
-					client?.class,
-					client?.initialClass,
-					properties?.["application.process.binary"],
-					properties?.["pipewire.access.portal.app_id"],
-					properties?.["application.name"],
-					properties?.["node.name"],
-					getText(object, [
-						"application_id",
-						"app_id",
-						"application_process_binary",
-						"binary",
-					]),
-					getText(object, ["application.process.binary"]),
-					getText(object, [
-						"application_name",
-						"app_name",
-						"name",
-						"media_name",
-						"description",
-					]),
-					properties?.["media.name"],
-					getText(object, ["application.name", "media.name", "node.name"]),
+					node?.["node.name"],
+					node?.["media.name"],
+					getText(object, ["name", "media_name", "description"]),
+					getText(object, ["media.name", "node.name"]),
 				].filter((value): value is string => Boolean(value?.trim())),
 			),
 		);
@@ -259,7 +209,8 @@ export function resolveStreamIcon(object: any): {
 				]),
 				iconTheme,
 			}),
-			title: client?.title?.trim(),
+			name: appName ?? client?.title?.trim(),
+			appKey,
 		};
 	} catch (cause) {
 		ok = false;

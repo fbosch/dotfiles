@@ -12,6 +12,7 @@ export interface AudioRow {
 	kind: RowKind;
 	tab: AudioMixerTab;
 	object: any;
+	streamObjects?: readonly AudioRow["object"][];
 	volume?: number;
 	muted?: boolean;
 	isDefault?: boolean;
@@ -66,6 +67,66 @@ export function emptySnapshot(
 	return { status, message, rows: emptyRows() };
 }
 
+export function audioRowObjects(row: AudioRow): readonly AudioRow["object"][] {
+	return row.streamObjects ?? [row.object];
+}
+
+export function groupPlaybackRows(
+	streams: ReadonlyArray<{ row: AudioRow; appKey?: string }>,
+): AudioRow[] {
+	const groups = new Map<string, AudioRow[]>();
+	const rows: AudioRow[] = [];
+	for (const { row, appKey } of streams) {
+		if (!appKey) {
+			rows.push(row);
+			continue;
+		}
+		const id = `app:${appKey}`;
+		const members = groups.get(id);
+		if (members) members.push(row);
+		else groups.set(id, [row]);
+	}
+	for (const [id, members] of groups) {
+		const [first] = members;
+		const volumes = members.flatMap(({ volume }) =>
+			volume === undefined ? [] : [volume],
+		);
+		rows.push({
+			...first,
+			id,
+			streamObjects: members.map(({ object }) => object),
+			// Show the loudest configured stream until the app slider sets a shared level.
+			volume: volumes.length ? Math.max(...volumes) : undefined,
+			muted: members.some(({ muted }) => muted !== undefined)
+				? members.every(({ muted }) => muted === true)
+				: undefined,
+		});
+	}
+	return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export function setAudioRowVolume(row: AudioRow, volume: number): void {
+	row.volume = clamp(snapToNormalVolume(volume));
+	const backendVolume = row.volume / 100;
+	for (const object of audioRowObjects(row)) {
+		if (typeof object?.set_volume === "function") object.set_volume(backendVolume);
+		else object.volume = backendVolume;
+	}
+}
+
+export function toggleAudioRowMute(row: AudioRow): void {
+	const objects = audioRowObjects(row);
+	const muted = !(row.muted ?? objects.every(
+		(object) => getBoolean(object, ["mute", "muted"]) === true,
+	));
+	row.muted = muted;
+	for (const object of objects) {
+		if (typeof object?.set_mute === "function") object.set_mute(muted);
+		else if (typeof object?.set_muted === "function") object.set_muted(muted);
+		else object.mute = muted;
+	}
+}
+
 function audioPresentationKey(
 	snapshot: AudioSnapshot,
 	tab: AudioMixerTab,
@@ -94,9 +155,14 @@ function haveSameAudioObjects(
 ): boolean {
 	return (
 		current.length === next.length &&
-		current.every(
-			(row, index) => row.id === next[index]?.id && row.object === next[index]?.object,
-		)
+		current.every((row, index) => {
+			const candidate = next[index];
+			if (row.id !== candidate?.id) return false;
+			const members = audioRowObjects(row);
+			const nextMembers = audioRowObjects(candidate);
+			return members.length === nextMembers.length &&
+				members.every((object, memberIndex) => object === nextMembers[memberIndex]);
+		})
 	);
 }
 

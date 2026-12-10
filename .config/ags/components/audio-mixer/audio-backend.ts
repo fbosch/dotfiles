@@ -1,23 +1,25 @@
 import GLib from "gi://GLib?version=2.0";
 import { perf } from "@/services/performance-monitor";
 import {
-	clamp,
+	audioRowObjects,
 	displayName,
 	emptyRows,
 	emptySnapshot,
 	getBoolean,
 	getList,
+	groupPlaybackRows,
 	objectId,
 	readVolume,
-	snapToNormalVolume,
 	sameAudioObject,
+	setAudioRowVolume,
+	toggleAudioRowMute,
 	type AudioBackend,
 	type AudioMixerTab,
 	type AudioRow,
 	type AudioSnapshot,
 	type RowKind,
 } from "./model";
-import { resolveStreamIcon } from "./stream-metadata";
+import { resolveStreamMetadata } from "./stream-metadata";
 
 export function createAudioBackend(
 	applySnapshot: (snapshot: AudioSnapshot) => void,
@@ -40,8 +42,6 @@ export function createAudioBackend(
 		icon: string,
 		isDefault = false,
 	): AudioRow {
-		const stream =
-			kind === "stream" ? resolveStreamIcon(object) : { icon: null };
 		const displayIcon =
 			kind === "endpoint" &&
 			icon === "\uE995" &&
@@ -50,12 +50,8 @@ export function createAudioBackend(
 				: icon;
 		return {
 			id: `${kind}:${objectId(object, fallback)}`,
-			name:
-				kind === "stream" && stream.title
-					? stream.title
-					: displayName(object, fallback),
+			name: displayName(object, fallback),
 			icon: displayIcon,
-			iconRef: stream.icon,
 			kind,
 			tab,
 			object,
@@ -89,11 +85,16 @@ export function createAudioBackend(
 				"input",
 				audio.get_default_microphone?.() ?? audio.default_microphone,
 			);
-			rows.playback = [...getList<any>(audio, ["streams"])]
-				.sort(compare)
-				.map((value, index) =>
-					row(value, "stream", "playback", `Playback ${index + 1}`, "\uE768"),
-				);
+			rows.playback = groupPlaybackRows(
+				[...getList<unknown>(audio, ["streams"])].sort(compare).map((value, index) => {
+					const stream = resolveStreamMetadata(value);
+					const playback = row(value, "stream", "playback", `Playback ${index + 1}`, "\uE768");
+					return {
+						appKey: stream.appKey,
+						row: { ...playback, name: stream.name || playback.name, iconRef: stream.icon },
+					};
+				}),
+			);
 			rows.output = [...getList<any>(audio, ["speakers"])]
 				.sort(compare)
 				.map((value, index) =>
@@ -170,7 +171,7 @@ export function createAudioBackend(
 			}
 	}
 	function reconcileNodeSignals(rows: AudioRow[]): void {
-		const current = new Set(rows.map((row) => row.object).filter(Boolean));
+		const current = new Set(rows.flatMap(audioRowObjects).filter(Boolean));
 		for (const [target, ids] of nodeConnections) {
 			if (current.has(target)) continue;
 			for (const id of ids) disconnect(target, id);
@@ -255,26 +256,8 @@ export function createAudioBackend(
 			audio = null;
 			pendingDefault = null;
 		},
-		setVolume: (value, volume) => {
-			value.volume = clamp(snapToNormalVolume(volume));
-			const backendVolume = value.volume / 100;
-			if (typeof value.object?.set_volume === "function")
-				value.object.set_volume(backendVolume);
-			else value.object.volume = backendVolume;
-		},
-		toggleMute: (value) => {
-			const muted = !(
-				value.muted ??
-				getBoolean(value.object, ["mute", "muted"]) ??
-				false
-			);
-			value.muted = muted;
-			if (typeof value.object?.set_mute === "function")
-				value.object.set_mute(muted);
-			else if (typeof value.object?.set_muted === "function")
-				value.object.set_muted(muted);
-			else value.object.mute = muted;
-		},
+		setVolume: setAudioRowVolume,
+		toggleMute: toggleAudioRowMute,
 		setDefault: (value) => {
 			if (value.tab !== "output" && value.tab !== "input") return;
 			pendingDefault = { tab: value.tab, object: value.object };

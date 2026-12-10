@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+	audioRowObjects,
+	groupPlaybackRows,
+	setAudioRowVolume,
+	toggleAudioRowMute,
 	reconcileAudioSnapshot,
 	meterSegments,
 	snapToNormalVolume,
@@ -75,5 +79,73 @@ describe("reconcileAudioSnapshot", () => {
 		next.rows.playback[0].object = current.rows.playback[0].object;
 		const reconciled = reconcileAudioSnapshot(current, next, "playback");
 		expect(reconciled.rows.playback).toBe(next.rows.playback);
+	});
+});
+
+function playback(id: string, volume: number, muted = false) {
+	return {
+		...snapshot(volume).rows.playback[0],
+		id: `stream:${id}`,
+		name: "Floorp",
+		object: { volume: volume / 100, mute: muted },
+		muted,
+	};
+}
+
+describe("app playback groups", () => {
+	test("groups by app identity rather than the displayed name", () => {
+		const first = playback("1", 52);
+		const second = playback("2", 58, true);
+		const otherApp = playback("3", 30);
+		const unidentified = playback("4", 45);
+		const rows = groupPlaybackRows([
+			{ row: first, appKey: "id:one" },
+			{ row: second, appKey: "id:one" },
+			{ row: otherApp, appKey: "id:two" },
+			{ row: unidentified },
+		]);
+
+		expect(rows.map(({ id }) => id)).toEqual(["app:id:one", "app:id:two", "stream:4"]);
+		expect(rows[0].volume).toBe(58);
+		expect(rows[0].muted).toBe(false);
+		expect(audioRowObjects(rows[0])).toEqual([first.object, second.object]);
+	});
+
+	test("sets a shared volume and mutes or unmutes every member", () => {
+		const first = playback("1", 52);
+		const second = playback("2", 58, true);
+		const [app] = groupPlaybackRows([
+			{ row: first, appKey: "id:one" },
+			{ row: second, appKey: "id:one" },
+		]);
+		setAudioRowVolume(app, 98);
+		expect(app.volume).toBe(100);
+		expect([first.object.volume, second.object.volume]).toEqual([1, 1]);
+
+		toggleAudioRowMute(app);
+		expect([first.object.mute, second.object.mute]).toEqual([true, true]);
+		const [refreshed] = groupPlaybackRows([
+			{ row: { ...first, muted: first.object.mute }, appKey: "id:one" },
+			{ row: { ...second, muted: second.object.mute }, appKey: "id:one" },
+		]);
+		expect(refreshed.muted).toBe(true);
+		toggleAudioRowMute(refreshed);
+		expect([first.object.mute, second.object.mute]).toEqual([false, false]);
+	});
+
+	test("replaces a group wrapper when stream membership changes without changing presentation", () => {
+		const first = playback("1", 52);
+		const second = playback("2", 52);
+		const current = snapshot();
+		current.rows.playback = groupPlaybackRows([{ row: first, appKey: "id:one" }]);
+		const next = snapshot();
+		next.rows.playback = groupPlaybackRows([
+			{ row: first, appKey: "id:one" },
+			{ row: second, appKey: "id:one" },
+		]);
+
+		const reconciled = reconcileAudioSnapshot(current, next, "playback");
+		expect(reconciled.rows.playback).toBe(next.rows.playback);
+		expect(audioRowObjects(reconciled.rows.playback[0])).toHaveLength(2);
 	});
 });
