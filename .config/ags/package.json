@@ -16,7 +16,6 @@
     "list": "ags list",
     "test": "bun test --parallel && bun run test:gjs",
     "test:gjs": "bash -c 'source scripts/runtime-artifacts.sh; configure_runtime_artifacts source-host || { printf \"%s\\n\" \"$RUNTIME_ARTIFACT_ERROR\" >&2; exit 1; }; trap cleanup_runtime_artifacts EXIT; ags run --gtk 4 scripts/tests/gjs/run.ts'",
-    "test:gjs:ai-pointer-process-lifecycle": "ags run --gtk 4 scripts/tests/gjs/run-ai-pointer-process-lifecycle.ts",
     "test:coverage": "bun test --parallel --coverage --coverage-reporter=lcov --coverage-dir /tmp/ags-coverage && bun run test:coverage:gjs",
     "test:coverage:gjs": "bash scripts/tests/gjs/coverage.sh",
     "test:coverage:istanbul": "bun run test:coverage && bun run scripts/lcov-to-istanbul.ts /tmp/ags-coverage/lcov.info /tmp/ags-coverage/coverage-final.json",
@@ -24,8 +23,6 @@
     "lint:lines": "biome lint .",
     "lint:styles": "stylelint \"{components,styles}/**/*.scss\"",
     "benchmark": "bash scripts/benchmark/run-benchmarks.sh",
-    "benchmark:ai-pointer": "bun run components/ai-pointer/__benchmarks__/policy.ts && ags run --gtk 4 components/ai-pointer/__benchmarks__/workflow.ts",
-    "benchmark:ai-pointer:live": "bun run components/ai-pointer/__benchmarks__/live-collector.ts",
     "quality": "bun run lint:lines && bun run lint:styles && fallow --only dead-code --regression-baseline .fallow-regression-baseline.json --fail-on-regression"
   },
   "keywords": [

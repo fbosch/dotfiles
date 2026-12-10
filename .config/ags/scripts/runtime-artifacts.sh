@@ -121,16 +121,10 @@ configure_runtime_artifacts() {
 
     AGS_BUNDLED_CONFIG_PATH="$AGS_CONFIG_DIR/config-bundled.tsx"
     AGS_ABOUT_THIS_PC_CONFIG_PATH="$AGS_CONFIG_DIR/config-about-this-pc.tsx"
-    AGS_AI_POINTER_MODULE_CONFIG_PATH="$AGS_CONFIG_DIR/components/ai-pointer/index.tsx"
-    AGS_AI_POINTER_ACCESSIBILITY_HELPER_CONFIG_PATH="$AGS_CONFIG_DIR/components/ai-pointer/accessibility/helper.ts"
     AGS_BUNDLED_EXECUTABLE_PATH="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR/ags-bundled-executable"
     AGS_ABOUT_THIS_PC_EXECUTABLE_PATH="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR/ags-about-this-pc-executable"
-    AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR/ags-ai-pointer-accessibility-helper"
-    AGS_AI_POINTER_MODULE_PATH="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR/ags-ai-pointer-module.js"
     export \
         AGS_ABOUT_THIS_PC_EXECUTABLE_PATH \
-        AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH \
-        AGS_AI_POINTER_MODULE_PATH \
         AGS_RUNTIME_ARTIFACT_GENERATION_DIR
 }
 
@@ -153,12 +147,6 @@ build_executable_artifact() {
     [[ -f "$output" && -x "$output" ]]
 }
 
-build_ai_pointer_module() {
-    (cd "$AGS_CONFIG_DIR" && python3 scripts/build-ags-module.py \
-        --gtk 4 \
-        "$AGS_AI_POINTER_MODULE_CONFIG_PATH" \
-        "$AGS_AI_POINTER_MODULE_PATH")
-}
 
 publish_runtime_artifacts_impl() {
     local mode="$1"
@@ -170,18 +158,6 @@ publish_runtime_artifacts_impl() {
     RUNTIME_ARTIFACT_BUNDLED_HOST_READY=false
     configure_runtime_artifacts "$mode" || return 1
 
-    require_runtime_artifact_source \
-        "AI Pointer helper" \
-        "$AGS_AI_POINTER_ACCESSIBILITY_HELPER_CONFIG_PATH" || {
-        cleanup_runtime_artifacts
-        return 1
-    }
-    require_runtime_artifact_source \
-        "AI Pointer module" \
-        "$AGS_AI_POINTER_MODULE_CONFIG_PATH" || {
-        cleanup_runtime_artifacts
-        return 1
-    }
 
     if [[ "$mode" == "bundle" ]]; then
         build_bundled_host=true
@@ -197,19 +173,6 @@ publish_runtime_artifacts_impl() {
         }
     fi
 
-    if ! build_executable_artifact \
-        "$AGS_AI_POINTER_ACCESSIBILITY_HELPER_CONFIG_PATH" \
-        "$AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH" \
-        --gtk 4; then
-        cleanup_runtime_artifacts
-        runtime_artifact_fail "Failed to build AI Pointer accessibility helper"
-        return 1
-    fi
-    if ! build_ai_pointer_module; then
-        cleanup_runtime_artifacts
-        runtime_artifact_fail "Failed to build AI Pointer module"
-        return 1
-    fi
 
     if [[ "$build_bundled_host" == "false" ]]; then
         if [[ ! -f "$AGS_ABOUT_THIS_PC_CONFIG_PATH" ]]; then
@@ -257,12 +220,8 @@ publish_runtime_artifacts() {
         AGS_RUNTIME_ARTIFACT_GENERATION_DIR
         AGS_BUNDLED_CONFIG_PATH
         AGS_ABOUT_THIS_PC_CONFIG_PATH
-        AGS_AI_POINTER_MODULE_CONFIG_PATH
-        AGS_AI_POINTER_ACCESSIBILITY_HELPER_CONFIG_PATH
         AGS_BUNDLED_EXECUTABLE_PATH
         AGS_ABOUT_THIS_PC_EXECUTABLE_PATH
-        AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH
-        AGS_AI_POINTER_MODULE_PATH
         RUNTIME_ARTIFACT_BUNDLED_HOST_READY
     )
     local -A previous_values=()

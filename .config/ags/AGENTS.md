@@ -9,9 +9,6 @@ AGS (Aylur's GTK Shell) configuration for Hyprland UI.
   host: preserve its public route through `services/utility-manager.ts` and
   make it exit when hidden. Require retained-memory evidence before isolating
   another GTK utility.
-- Keep AI Pointer in `ags-bundled`, but import its generated runtime module only
-  on the first request. Preserve startup capture cleanup, cursor-outline reset,
-  and request arrival order while the module loads.
 - Keep About This PC preparation in its feature-local lifecycle: treat pointer
   hover and keyboard focus as overlapping intent, keep preparation hidden, and
   release unused preparation when intent ends or the owning surface hides.
@@ -47,8 +44,6 @@ AGS (Aylur's GTK Shell) configuration for Hyprland UI.
 - `bash scripts/benchmark/run-benchmarks.sh window-switcher` - benchmark only the Window Switcher slice.
 - `bash scripts/benchmark/run-benchmarks.sh components` - benchmark bundled non-calendar component toggles.
 - `bash scripts/benchmark/run-benchmarks.sh memory` - run only the legacy bundled memory loop.
-- `bun run benchmark:ai-pointer` - run privacy-safe AI Pointer policy and inert workflow lifecycle benchmarks without capture, OCR, AT-SPI, or Hyprland access.
-- `bun run benchmark:ai-pointer:live` - collect bounded timing-only live AI Pointer stages from explicit manual interactions.
 - `bash scripts/benchmark/run-benchmarks.sh all` - run the full benchmark suite.
 
 Benchmark target can also be set with `BENCH_TARGET`; positional target wins. Keep targeted runs focused when investigating one bundled component.

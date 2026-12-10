@@ -1,4 +1,3 @@
-import aiPointerCss from "../components/ai-pointer/styles.scss";
 import audioMixerCss from "../components/audio-mixer/styles.scss";
 import calendarCss from "../components/calendar/styles.scss";
 import confirmDialogCss from "../components/confirm-dialog/styles.scss";
@@ -20,7 +19,6 @@ export interface Stylesheet {
 export const persistentStylesheets: Stylesheet[] = [
 	{ name: "button", css: buttonCss },
 	{ name: "gaming-opacity", css: gamingOpacityCss },
-	{ name: "ai-pointer", css: aiPointerCss },
 	{ name: "audio-mixer", css: audioMixerCss },
 	{ name: "calendar", css: calendarCss },
 	{ name: "confirm-dialog", css: confirmDialogCss },

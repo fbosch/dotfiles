@@ -41,8 +41,6 @@ async function createFixture(): Promise<Fixture> {
   const sources = [
     "config-bundled.tsx",
     "config-about-this-pc.tsx",
-    "components/ai-pointer/index.tsx",
-    "components/ai-pointer/accessibility/helper.ts",
   ];
   await Promise.all(
     sources.map(async (source) => {
@@ -63,14 +61,6 @@ if [[ "\${FAIL_ABOUT_THIS_PC:-}" == "1" && "$source_path" == *config-about-this-
 fi
 printf '#!/usr/bin/env bash\n' > "$output_path"
 chmod 755 "$output_path"
-`,
-  );
-  await writeExecutable(
-    join(binDirectory, "python3"),
-    `#!/usr/bin/env bash
-output_path="\${@: -1}"
-printf 'export {}\n' > "$output_path"
-chmod 600 "$output_path"
 `,
   );
   await writeExecutable(join(binDirectory, "ags-bundle-runtime"), "#!/usr/bin/env bash\n");
@@ -106,27 +96,19 @@ test("session publication owns immutable paths and artifact permissions", async 
 printf '%s\n' \
   "$AGS_BUNDLED_EXECUTABLE_PATH" \
   "$AGS_ABOUT_THIS_PC_EXECUTABLE_PATH" \
-  "$AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH" \
-  "$AGS_AI_POINTER_MODULE_PATH" \
   "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" \
   "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY"`,
   );
 
   expect(result.exitCode).toBe(0);
-  const [bundledHost, aboutThisPC, helper, module, generation, bundledHostReady] = outputLines(
-    result.stdout,
-  );
+  const [bundledHost, aboutThisPC, generation, bundledHostReady] = outputLines(result.stdout);
   expect(generation).toMatch(/ags-runtime-session-[A-Za-z0-9]+$/);
   expect(dirname(generation)).toBe(fixture.runtimeDirectory);
   expect(bundledHost).toBe(join(generation, "ags-bundled-executable"));
   expect(aboutThisPC).toBe(join(generation, "ags-about-this-pc-executable"));
-  expect(helper).toBe(join(generation, "ags-ai-pointer-accessibility-helper"));
-  expect(module).toBe(join(generation, "ags-ai-pointer-module.js"));
   expect(bundledHostReady).toBe("true");
   expect((await stat(bundledHost)).mode & 0o111).not.toBe(0);
   expect((await stat(aboutThisPC)).mode & 0o111).not.toBe(0);
-  expect((await stat(helper)).mode & 0o111).not.toBe(0);
-  expect((await stat(module)).mode & 0o777).toBe(0o600);
 });
 
 test("source-host cleanup removes its complete generation", async () => {
@@ -134,18 +116,17 @@ test("source-host cleanup removes its complete generation", async () => {
   const result = runPublisher(
     fixture,
     `publish_runtime_artifacts source-host || exit 1
-module="$AGS_AI_POINTER_MODULE_PATH"
-helper="$AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH"
+generation="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"
+[[ -d "$generation" ]] || exit 1
 cleanup_runtime_artifacts
-printf '%s\n' "$module" "$helper" "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY"`,
+printf '%s\n' "$generation" "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY"`,
   );
 
   expect(result.exitCode).toBe(0);
-  const [module, helper, bundledHostReady] = outputLines(result.stdout);
-  expect(await Bun.file(module).exists()).toBe(false);
-  expect(await Bun.file(helper).exists()).toBe(false);
+  const [generation, bundledHostReady] = outputLines(result.stdout);
+  expect(dirname(generation)).toBe(fixture.runtimeDirectory);
+  expect(await readdir(fixture.runtimeDirectory)).not.toContain(generation.split("/").at(-1));
   expect(bundledHostReady).toBe("false");
-  expect(await Bun.file(join(dirname(helper), "ags-bundled-executable")).exists()).toBe(false);
 });
 
 test("session publication keeps the source fallback when About This PC bundling fails", async () => {
@@ -176,21 +157,21 @@ test("a new session publication cannot replace another host generation", async (
     fixture,
     `publish_runtime_artifacts session || exit 1
 first_generation="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"
-first_module="$AGS_AI_POINTER_MODULE_PATH"
-first_helper="$AGS_AI_POINTER_ACCESSIBILITY_HELPER_PATH"
+first_bundled="$AGS_BUNDLED_EXECUTABLE_PATH"
+first_about="$AGS_ABOUT_THIS_PC_EXECUTABLE_PATH"
 publish_runtime_artifacts session || exit 1
 printf '%s\n' \
   "$first_generation" \
-  "$first_module" \
-  "$first_helper" \
+  "$first_bundled" \
+  "$first_about" \
   "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"`,
   );
 
   expect(result.exitCode).toBe(0);
-  const [firstGeneration, firstModule, firstHelper, secondGeneration] = outputLines(result.stdout);
+  const [firstGeneration, firstBundled, firstAbout, secondGeneration] = outputLines(result.stdout);
   expect(secondGeneration).not.toBe(firstGeneration);
-  expect(await Bun.file(firstModule).exists()).toBe(true);
-  expect(await Bun.file(firstHelper).exists()).toBe(true);
+  expect(await Bun.file(firstBundled).exists()).toBe(true);
+  expect(await Bun.file(firstAbout).exists()).toBe(true);
 });
 
 test("a failed strict bundle leaves the previous generation intact", async () => {

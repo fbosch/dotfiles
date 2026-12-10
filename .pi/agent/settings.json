@@ -166,14 +166,14 @@
   },
   "packages": [
     "npm:pi-hashline-edit-pro@7.2.1",
-    "npm:pi-codex-goal@0.7.11",
-    "npm:pi-context-view@0.9.0",
+    "npm:pi-codex-goal@0.7.15",
+    "npm:pi-context-view@0.9.1",
     "npm:@ff-labs/pi-fff@0.11.0",
     "npm:pi-web-access@0.48.0",
-    "npm:pi-lens@4.5.3",
+    "npm:pi-lens@4.6.0",
     "npm:pi-compaction-model@0.1.0",
     "npm:pi-codemode-compact@0.5.2",
-    "npm:pi-claude-bridge@0.13.2"
+    "npm:pi-claude-bridge@0.13.3"
   ],
   "autocompleteMaxVisible": 10,
   "editorPaddingX": 0,

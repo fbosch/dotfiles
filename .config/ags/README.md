@@ -26,8 +26,6 @@ The bundled entrypoint imports these components from `components/`:
 first request:
 
 - `force-quit/` is imported lazily into `ags-bundled`.
-- `ai-pointer/` is built as a runtime JavaScript module and imported into
-  `ags-bundled` on its first request.
 - `about-this-pc/` runs under an `ags-about-this-pc-*` instance and exits when
   its window closes.
 

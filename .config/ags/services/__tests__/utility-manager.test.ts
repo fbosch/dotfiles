@@ -164,17 +164,6 @@ describe("utility manager", () => {
     expect(second.loadCount()).toBe(0);
   });
 
-  test("skips loaded components that do not report utility visibility", async () => {
-    const utility = createFakeUtility();
-    utility.definition.reportsVisibility = false;
-    const manager = createUtilityManager({ utility: utility.definition });
-
-    utility.setVisible(true);
-    await request(manager, "utility", "show");
-
-    expect(manager.visibleComponent()).toBeNull();
-    expect(utility.requests).toEqual(["show"]);
-  });
 
   test("rejects unknown utility request targets", () => {
     const manager = createUtilityManager({});

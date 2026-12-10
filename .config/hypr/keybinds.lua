@@ -13,7 +13,6 @@ local volume = require("actions.volume")
 local confirm_exit = require("actions.confirm-exit")
 local clipboard_bridge = require("actions.clipboard-bridge")
 local keyboard_layout = require("actions.keyboard-layout")
-local ai_pointer = require("actions.ai-pointer")
 local toggle_powersave_mode = require("actions.toggle-powersave-mode")
 local pip = require("lib.picture_in_picture")
 local window_switcher = require("actions.window-switcher")
@@ -33,7 +32,6 @@ end
 
 local function release_super()
 	mouse_release.finish_all()
-	ai_pointer.consume_super_chord()
 	window_switcher.commit()
 	hl.dispatch(waybar.release)
 end
@@ -59,9 +57,7 @@ bind.register(
 	waybar.hold,
 	{
 		long_press = true,
-		predicate = function()
-			return ai_pointer.has_super_chord() == false and waybar_hold_allowed()
-		end,
+		predicate = waybar_hold_allowed,
 		on_false = bind.consume,
 	}
 )
@@ -73,11 +69,6 @@ bind.register(main("SHIFT + TAB"), window_switcher.action("prev", main_mod))
 -- Launchers
 bind.register(main("SPACE"), programs.menu)
 bind.register(main("R"), programs.menu)
-mouse_release.bind(main("mouse:274"), function()
-	if ai_pointer.start() then
-		return ai_pointer.finish
-	end
-end)
 bind.register("ALT + ALT_L", release_mouse_modifier, { release = true, auto_consuming = true })
 bind.register("ALT + ALT_R", release_mouse_modifier, { release = true, auto_consuming = true })
 

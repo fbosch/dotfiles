@@ -16,14 +16,13 @@ require_positive_integer() {
 
 usage() {
   cat <<'EOF'
-Usage: benchmark-bun.sh [runtime|install|profiles|all]
+Usage: benchmark-bun.sh [runtime|install|all]
 
 Environment:
   BUN_BENCHMARK_STARTUP_RUNS    Bun startup measurements (default: 30)
   BUN_BENCHMARK_STARTUP_WARMUPS Bun startup warmups (default: 10)
   BUN_BENCHMARK_RUNS            Hyperfine measurements per workload (default: 10)
   BUN_BENCHMARK_WARMUPS         Hyperfine warmups per workload (default: 3)
-  BUN_BENCHMARK_INTERNAL_RUNS   Repetitions of self-measuring benchmarks (default: 3)
   BUN_BENCHMARK_OUTPUT_DIR      Exact result directory (default: XDG state directory)
 EOF
 }
@@ -31,7 +30,7 @@ EOF
 [[ $# -le 1 ]] || fail "expected at most one target"
 target="${1:-runtime}"
 case "$target" in
-runtime | install | profiles | all) ;;
+runtime | install | all) ;;
 -h | --help)
   usage
   exit 0
@@ -51,12 +50,10 @@ runs="${BUN_BENCHMARK_RUNS:-10}"
 warmups="${BUN_BENCHMARK_WARMUPS:-3}"
 startup_runs="${BUN_BENCHMARK_STARTUP_RUNS:-30}"
 startup_warmups="${BUN_BENCHMARK_STARTUP_WARMUPS:-10}"
-internal_runs="${BUN_BENCHMARK_INTERNAL_RUNS:-3}"
 require_positive_integer BUN_BENCHMARK_RUNS "$runs"
 require_positive_integer BUN_BENCHMARK_WARMUPS "$warmups"
 require_positive_integer BUN_BENCHMARK_STARTUP_RUNS "$startup_runs"
 require_positive_integer BUN_BENCHMARK_STARTUP_WARMUPS "$startup_warmups"
-require_positive_integer BUN_BENCHMARK_INTERNAL_RUNS "$internal_runs"
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
@@ -111,7 +108,6 @@ jq -n \
   --argjson warmups "$warmups" \
   --argjson startupRuns "$startup_runs" \
   --argjson startupWarmups "$startup_warmups" \
-  --argjson internalRuns "$internal_runs" \
   '{
     timestamp: $timestamp,
     target: $target,
@@ -131,8 +127,7 @@ jq -n \
       hyperfine: $runs,
       warmups: $warmups,
       startup: $startupRuns,
-      startupWarmups: $startupWarmups,
-      internal: $internalRuns
+      startupWarmups: $startupWarmups
     },
     source: { patch: "worktree.patch", benchmarkScript: "benchmark-bun.sh" }
   }' >"$output_dir/metadata.json"
@@ -157,12 +152,6 @@ run_runtime_benchmarks() {
     --export-markdown "$output_dir/runtime.md" \
     --command-name ags-tests 'bun test --cwd .config/ags'
 
-  for ((iteration = 1; iteration <= internal_runs; iteration += 1)); do
-    AI_POINTER_BENCH_SAMPLES=5 AI_POINTER_POLICY_BATCH=100 \
-      bun run --cwd .config/ags components/ai-pointer/__benchmarks__/policy.ts \
-      >"$output_dir/ai-pointer-policy-$iteration.json"
-
-  done
 }
 
 run_install_benchmarks() (
@@ -189,25 +178,6 @@ run_install_benchmarks() (
     --command-name fish-libexec-warm-install 'bun install --frozen-lockfile --ignore-scripts --cwd fish-libexec'
 )
 
-run_profiles() {
-  local profile_dir="$output_dir/profiles"
-  mkdir -p "$profile_dir"
-
-  AI_POINTER_BENCH_SAMPLES=5 AI_POINTER_POLICY_BATCH=100 bun \
-    --cpu-prof-md \
-    --cpu-prof-dir "$profile_dir" \
-    --cpu-prof-name ai-pointer-policy-cpu.md \
-    --cwd .config/ags \
-    components/ai-pointer/__benchmarks__/policy.ts \
-    >"$profile_dir/ai-pointer-policy-cpu.txt" 2>&1
-  AI_POINTER_BENCH_SAMPLES=5 AI_POINTER_POLICY_BATCH=100 bun \
-    --heap-prof-md \
-    --heap-prof-dir "$profile_dir" \
-    --heap-prof-name ai-pointer-policy-heap.md \
-    --cwd .config/ags \
-    components/ai-pointer/__benchmarks__/policy.ts \
-    >"$profile_dir/ai-pointer-policy-heap.txt" 2>&1
-}
 
 printf 'Bun %s benchmark results: %s\n' "$bun_version" "$output_dir"
 
@@ -217,9 +187,6 @@ runtime)
   ;;
 install)
   run_install_benchmarks
-  ;;
-profiles)
-  run_profiles
   ;;
 all)
   run_runtime_benchmarks

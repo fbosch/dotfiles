@@ -13,7 +13,7 @@ Use the target, workload, symptom, authorization, and implementation context sup
 
 ## Repository entry points
 
-- `just bun-benchmark` defaults to `runtime`; `just bun-benchmark install`, `just bun-benchmark profiles`, and `just bun-benchmark all` select other targets. `all` runs runtime and install benchmarks; profiles remain opt-in. Inspect [`scripts/benchmark-bun.sh`](../../../scripts/benchmark-bun.sh) for prerequisites, sample settings, and outputs. Its `worktree.patch` captures `git diff --binary HEAD -- .`, potentially including unrelated tracked changes. Review and redact or withhold artifacts before sharing; never put secrets in metadata or artifacts.
+- `just bun-benchmark` defaults to `runtime`. Use `just bun-benchmark install` for install benchmarks or `just bun-benchmark all` to run both. See [`scripts/benchmark-bun.sh`](../../../scripts/benchmark-bun.sh) for prerequisites, sample settings, and output.
 - `just pi-benchmark` defaults to `breakdown`; `just pi-benchmark full` records the primary workload only. Follow [Pi startup benchmark](../benchmarks/README.md) for fixture, warm-cache policy, controls, metadata, and raw Hyperfine output. This measures credential-free warm-cache startup, not cold boot or agent quality. Check its provenance and setup fingerprint before comparing runs.
 - Other targets need their own representative workload and recorded policy. Do not install missing tools or dependencies without permission. If a runner or necessary permission is unavailable, name the missing prerequisite and a non-mutating alternative if one exists.
 

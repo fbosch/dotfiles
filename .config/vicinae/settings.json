@@ -39,7 +39,7 @@
       "client_side_decorations": {
          "enabled": true,
          "border_width": 1,
-         "shadow_size": 16
+         "shadow_size": 32
       },
       "blur": {
          "enabled": false
@@ -87,6 +87,9 @@
             "baseUrl": "https://ha.corvus-corax.synology.me"
          }
       },
+      "@fbosch/kagi-search": {
+         "enabled": false
+      },
       "@fbosch/local-wallpaper": {
          "preferences": {
             "fileExtensions": "png,jpg,jpeg,webp,jxl",
@@ -113,6 +116,25 @@
             "wowhead": {
                "alias": "wh"
             }
+         }
+      },
+      "@knoopx/store.vicinae.nix": {
+         "preferences": {
+            "searchUrl": "https://search.nixos.org/backend/latest-48-nixos-unstable/_search",
+            "homeManagerOptionsUrl": "https://home-manager-options.extranix.com/data/options-master.json"
+         }
+      },
+      "ai": {
+         "preferences": {
+            "providers": {
+               "codex": {
+                  "type": "codex",
+                  "fields": {}
+               }
+            },
+            "defaultModel": "codex:gpt-6.2-sol",
+            "instructions": "",
+            "enableTools": true
          }
       },
       "applications": {
@@ -264,6 +286,15 @@
                   "customProgram": ""
                }
             }
+         }
+      },
+      "snippets": {
+         "preferences": {
+            "enabled": true,
+            "undo": true,
+            "layout": "",
+            "prePasteDelay": "0",
+            "keyDelay": "2"
          }
       }
    }
