@@ -20,7 +20,7 @@
     "+extensions/tool-call-guard/index.ts"
   ],
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.1-terra-fast",
+  "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "medium",
   "defaultTools": [
     "+codemode",
@@ -168,7 +168,7 @@
     "npm:pi-hashline-edit-pro@7.2.1",
     "npm:pi-codex-goal@0.7.22",
     "npm:pi-context-view@0.10.0",
-    "npm:@ff-labs/pi-fff@0.12.0",
+    "npm:@ff-labs/pi-fff@0.12.1",
     "npm:pi-web-access@0.48.0",
     "npm:pi-lens@4.6.1",
     "npm:pi-compaction-model@0.1.0",

@@ -17,7 +17,7 @@ test("configured model policies match the installed provider capabilities", asyn
     readFileSync(new URL("../../settings.json", import.meta.url), "utf8"),
   );
   expect(settings.defaultProvider).toBe("openai-codex");
-  expect(settings.defaultModel).toBe("gpt-6.1-terra-fast");
+  expect(settings.defaultModel).toBe("gpt-6.2-sol");
   expect(settings.defaultThinkingLevel).toBe("medium");
   const defaultModel = runtime.getModel(settings.defaultProvider, settings.defaultModel);
   if (!defaultModel) throw new Error("Missing configured default model");
@@ -58,7 +58,7 @@ test("configured model policies match the installed provider capabilities", asyn
   }
 });
 
-test("Astra and Sol 6.2 load offline with current limits, reasoning, and base pricing", async () => {
+test("Astra and Sol models load offline with current limits, reasoning, and base pricing", async () => {
   const runtime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
     modelsPath: fileURLToPath(new URL("../../models.json", import.meta.url)),
@@ -66,12 +66,13 @@ test("Astra and Sol 6.2 load offline with current limits, reasoning, and base pr
     allowModelNetwork: false,
     executorSocket: null,
   });
-  for (const [family, input, output, cacheRead, cacheWrite] of [
-    ["sol", 2, 10, 0.1, 2.5],
-    ["astra", 8, 40, 0.4, 10],
+  for (const [base, suffixes, input, output, cacheRead, cacheWrite] of [
+    ["gpt-6.2-sol", ["", "-fast"], 2, 10, 0.1, 2.5],
+    ["gpt-6.2-astra", ["", "-fast"], 8, 40, 0.4, 10],
+    ["gpt-6.3-astra", [""], 8, 40, 0.4, 10],
   ] as const) {
-    for (const suffix of ["", "-fast"]) {
-      const id = `gpt-6.2-${family}${suffix}`;
+    for (const suffix of suffixes) {
+      const id = `${base}${suffix}`;
       const model = runtime.getModel("openai-codex", id);
       if (!model) throw new Error(`Missing configured model ${id}`);
       expect(model.api).toBe("openai-codex-responses");

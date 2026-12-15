@@ -118,13 +118,13 @@ describe("quota-aware model presets", () => {
       expect(MODEL_PRESETS[id].models[0].defaultThinking).toBe(defaultThinking);
     }
   });
-  test("selected writing and review workloads use 6.2 with workload-specific effort", () => {
+  test("selected writing and review workloads use workload-specific models and effort", () => {
     for (const [id, model, thinking, defaultThinking] of [
       ["creative", "gpt-6.2-sol", ["low"], "low"],
       ["planning", "gpt-6.2-sol", ["low", "medium", "high", "xhigh"], "medium"],
       ["deliberation", "gpt-6.1-sol", ["medium", "high", "xhigh"], "high"],
-      ["critical-review", "gpt-6.2-astra", ["high"], "high"],
-      ["failure-analysis", "gpt-6.2-astra", ["xhigh"], "xhigh"],
+      ["critical-review", "gpt-6.3-astra", ["high"], "high"],
+      ["failure-analysis", "gpt-6.3-astra", ["xhigh"], "xhigh"],
     ] as const) {
       const policy = MODEL_PRESETS[id].models[0];
       expect(policy.model).toBe(`openai-codex/${model}`);

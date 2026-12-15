@@ -122,11 +122,11 @@ export const MODEL_PRESETS = {
     ],
   },
   "critical-review": {
-    models: [{ model: "openai-codex/gpt-6.2-astra", thinking: ["high"], defaultThinking: "high" }],
+    models: [{ model: "openai-codex/gpt-6.3-astra", thinking: ["high"], defaultThinking: "high" }],
   },
   "failure-analysis": {
     models: [
-      { model: "openai-codex/gpt-6.2-astra", thinking: ["xhigh"], defaultThinking: "xhigh" },
+      { model: "openai-codex/gpt-6.3-astra", thinking: ["xhigh"], defaultThinking: "xhigh" },
     ],
   },
 } as const satisfies Record<string, Preset>;
