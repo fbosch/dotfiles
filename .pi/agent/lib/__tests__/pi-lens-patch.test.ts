@@ -46,11 +46,23 @@ test("pi-lens locates its packaged grammars from the bundled runtime", () => {
         expect(asset).toBe("grammars");
         return grammarDirectory;
       },
-      fs72: { existsSync: (path: string) => path === grammarDirectory },
+      fs82: { existsSync: (path: string) => path === grammarDirectory },
     },
   );
   expect(client.bundledGrammarsDir()).toBe(grammarDirectory);
   expect(client.bundledGrammarsDir()).toBe(grammarDirectory);
+});
+
+test("Pi Lens builds and refreshes the word index off-thread and cancels retired builds", () => {
+  const fixture = mkdtempSync(resolve(tmpdir(), "pi-lens-worker-"));
+  temporaryDirectories.push(fixture);
+  const root = resolve(fixture, "project");
+  mkdirSync(root);
+  const result = Bun.spawnSync(
+    ["node", resolve(import.meta.dir, "pi-lens-worker.mjs"), installedBundle, root],
+    { stderr: "pipe", timeout: 20_000 },
+  );
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
 });
 
 test("the tracked patch round-trips against the installed pi-lens bundle", () => {
