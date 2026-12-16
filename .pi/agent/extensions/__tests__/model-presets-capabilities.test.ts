@@ -1,18 +1,20 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { getSupportedThinkingLevels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { MODEL_PRESETS } from "../model-presets";
+import { resolveFastModelRequest } from "../openai-capabilities";
 
 test("configured model policies match the installed provider capabilities", async () => {
   const runtime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
     modelsPath: fileURLToPath(new URL("../../models.json", import.meta.url)),
-    refreshOnCreate: false,
+    // Include the local Pi catalog cache without contacting providers.
     allowModelNetwork: false,
     executorSocket: null,
   });
+  expect(runtime.getError()).toBeUndefined();
   const settings = JSON.parse(
     readFileSync(new URL("../../settings.json", import.meta.url), "utf8"),
   );
@@ -58,65 +60,49 @@ test("configured model policies match the installed provider capabilities", asyn
   }
 });
 
-test("Astra and Sol models load offline with current limits, reasoning, and base pricing", async () => {
+test("Pi validates models.json and derives fast aliases from the offline Codex catalog", async () => {
+  const modelsPath = fileURLToPath(new URL("../../models.json", import.meta.url));
+  const modelsStore = new InMemoryModelsStore();
   const runtime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
-    modelsPath: fileURLToPath(new URL("../../models.json", import.meta.url)),
+    modelsPath,
+    modelsStore,
     refreshOnCreate: false,
     allowModelNetwork: false,
     executorSocket: null,
   });
-  for (const [base, suffixes, input, output, cacheRead, cacheWrite] of [
-    ["gpt-6.2-sol", ["", "-fast"], 2, 10, 0.1, 2.5],
-    ["gpt-6.2-astra", ["", "-fast"], 8, 40, 0.4, 10],
-    ["gpt-6.3-astra", [""], 8, 40, 0.4, 10],
-  ] as const) {
-    for (const suffix of suffixes) {
-      const id = `${base}${suffix}`;
-      const model = runtime.getModel("openai-codex", id);
-      if (!model) throw new Error(`Missing configured model ${id}`);
-      expect(model.api).toBe("openai-codex-responses");
-      expect(model.contextWindow).toBe(1_050_000);
-      expect(model.maxTokens).toBe(128_000);
-      expect(model.input).toEqual(["text", "image"]);
-      expect(model.thinkingLevelMap).toEqual({
-        off: null,
-        minimal: "low",
-        low: "low",
-        medium: "medium",
-        high: "high",
-        xhigh: "xhigh",
-        max: "max",
-      });
-      expect(getSupportedThinkingLevels(model)).toEqual([
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-      ]);
-      expect(model.compat).toMatchObject({
-        supportsMidConvoSystemMessages: true,
-        supportsAdditionalTools: true,
-        supportsToolSearch: true,
-      });
-      // The Codex adapter applies the returned priority tier multiplier once.
-      expect(model.cost).toEqual({
-        input,
-        output,
-        cacheRead,
-        cacheWrite,
-        tiers: [
-          {
-            inputTokensAbove: 272_000,
-            input: input * 2,
-            output: output * 1.5,
-            cacheRead: cacheRead * 2,
-            cacheWrite: cacheWrite * 2,
-          },
-        ],
-      });
+  try {
+    expect(runtime.getError()).toBeUndefined();
+    const config = JSON.parse(readFileSync(modelsPath, "utf8"));
+    expect(config.$schema).toBe("https://pi.dev/schemas/models.schema.json");
+    const overrides = config.providers["openai-codex"].modelOverrides;
+    const models = runtime.getModels("openai-codex");
+    expect(models.length).toBeGreaterThan(0);
+    for (const base of models) {
+      if (base.id.endsWith("-fast")) continue;
+      const id = `${base.id}-fast`;
+      const fast = runtime.getModel("openai-codex", id);
+      expect(fast).toEqual({ ...base, id, name: `${base.name} Fast`, codexFastBaseId: base.id, ...overrides[id] });
+      if (overrides[base.id]) expect(base).toMatchObject(overrides[base.id]);
     }
+
+    const template = runtime.getModel("openai-codex", "gpt-6-luna");
+    if (!template) throw Error("Missing Codex catalog fixture");
+    const fresh = { ...template, id: "gpt-9-nova", name: "Nova", contextWindow: 345678, maxTokens: 54321 };
+    const native = { ...template, id: "gpt-9-native-fast", name: "Native" };
+    await modelsStore.write("openai-codex", {
+      lastModified: Number.MAX_SAFE_INTEGER,
+      models: [fresh, native, { ...template, id: "gpt-9-native" }],
+    });
+    await runtime.refresh({ allowNetwork: false });
+    const fast = runtime.getModel("openai-codex", "gpt-9-nova-fast");
+    if (!fast) throw Error("Missing refreshed Codex alias");
+    expect(fast).toMatchObject({ contextWindow: fresh.contextWindow, maxTokens: fresh.maxTokens });
+    expect(resolveFastModelRequest(fast)).toEqual({ modelId: fresh.id, serviceTier: "priority" });
+    const original = runtime.getModel("openai-codex", native.id);
+    if (!original) throw Error("Missing native fast model");
+    expect(resolveFastModelRequest(original)).toBeUndefined();
+  } finally {
+    await runtime.dispose();
   }
 });

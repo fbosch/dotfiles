@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
   getAgentDir,
   ModelRuntime,
@@ -128,6 +129,27 @@ export async function getPiCommitModelOptions(
   };
 }
 
+export function resolveCommitRequest(
+  runtime: Pick<ModelRuntime, "getModel">,
+  selectedModel: Model<Api>,
+) {
+  const { provider, id } = selectedModel;
+  const standard = { requestModel: selectedModel, tierOptions: {} };
+  if (provider !== "openai-codex" || !id.endsWith("-fast")) return standard;
+
+  // resolveCliModel synthesizes unknown IDs. Only treat an unregistered suffix as
+  // a local alias; an actual provider model named "*-fast" must keep its own ID.
+  const registered = runtime.getModel(provider, id);
+  const alias = resolveFastModelRequest(selectedModel);
+  if (registered && !alias) return standard;
+  const baseId = alias?.modelId ?? id.slice(0, -"-fast".length);
+  const requestModel = runtime.getModel(provider, baseId);
+  if (!requestModel || requestModel.api !== "openai-codex-responses") {
+    throw new Error(`Cannot resolve ${provider}/${id}: Codex base model ${baseId} is unavailable.`);
+  }
+  return { requestModel, tierOptions: { serviceTier: "priority" as const } };
+}
+
 export async function createPiCommitModel(
   cwd: string,
   requestedModelRef: string | null,
@@ -136,12 +158,7 @@ export async function createPiCommitModel(
     cwd,
     requestedModelRef,
   );
-  const fastRequest =
-    selectedModel.provider === "openai-codex"
-      ? resolveFastModelRequest(selectedModel.id)
-      : undefined;
-  const requestModel =
-    fastRequest === undefined ? selectedModel : { ...selectedModel, id: fastRequest.modelId };
+  const { requestModel, tierOptions } = resolveCommitRequest(runtime, selectedModel);
   const timeoutMs = commandTimeoutMs();
   const systemPrompt = buildCommitSystemPrompt(loadCommitSkillPolicy());
 
@@ -167,9 +184,7 @@ export async function createPiCommitModel(
         maxTokens: MAX_RESPONSE_TOKENS,
         timeoutMs,
         sessionId: crypto.randomUUID(),
-        ...(fastRequest === undefined
-          ? {}
-          : { samplingParams: { service_tier: fastRequest.serviceTier } }),
+        ...tierOptions,
       };
       const response = await (async () => {
         if (thinkingLevel === undefined) {

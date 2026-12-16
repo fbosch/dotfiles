@@ -83,7 +83,7 @@ async function generatePayload(
   const model = ctx.model;
   if (model === undefined) throw new Error("Select a model before starting a handoff.");
   const fastRequest =
-    model.provider === "openai-codex" ? resolveFastModelRequest(model.id) : undefined;
+    model.provider === "openai-codex" ? resolveFastModelRequest(model) : undefined;
   const requestModel = fastRequest === undefined ? model : { ...model, id: fastRequest.modelId };
   const history = serializeHandoffHistory(entries);
   if (history.length === 0) throw new Error("No conversation to hand off.");

@@ -432,6 +432,7 @@ describe("quick reply model generation", () => {
     const model = {
       provider: "openai-codex",
       id: "gpt-6-luna-fast",
+      codexFastBaseId: "gpt-6-luna",
       api: "openai-codex-responses",
     };
     const ctx = {

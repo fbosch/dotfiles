@@ -21,8 +21,8 @@ const OPERATION_MS = 180_000;
 const LIMITS = { modelRequests: 8, classifierRequests: 32 };
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-export function routeFastPayload(payload: unknown, replacement?: unknown): unknown {
-  return applyFastServiceTierForPayload(replacement ?? payload) ?? replacement;
+export function routeFastPayload<T>(payload: unknown, model: { id: string; provider: string }, replacement?: T) {
+  return applyFastServiceTierForPayload(replacement ?? payload, model) ?? replacement;
 }
 export function retainedTail(projection: ReturnType<SessionManager["buildSessionProjection"]>, firstKeptEntryId: string) {
   const cut = projection.entries.findIndex(entry => entry.sourceEntry.id === firstKeptEntryId);
@@ -216,7 +216,7 @@ export async function runComparison(options: ComparisonOptions) {
         calls.push(call);
         const stream = originalStream(selected, context, {
           ...opts, maxRetries: 0, transport: "sse",
-          onPayload: async (payload, selectedModel) => routeFastPayload(payload, await opts?.onPayload?.(payload, selectedModel)),
+          onPayload: async (payload, selectedModel) => routeFastPayload(payload, selectedModel, await opts?.onPayload?.(payload, selectedModel)),
         });
         pending.push(stream.result().then(result => {
           call.ms = performance.now() - start; call.stopReason = result.stopReason;
