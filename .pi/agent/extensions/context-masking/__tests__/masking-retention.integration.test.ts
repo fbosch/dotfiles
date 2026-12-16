@@ -572,18 +572,63 @@ test("a pending mask lapses when its result body changes", async () => {
   expect(customData(result)).toMatchObject({ maskedCount: 1, pendingMaskCount: 0 });
 });
 
-test("a pressure commit waits until output beyond the request cap is classified", async () => {
-  // Each body fills its own request, so twelve bodies need three turns at four requests per turn.
-  const bodies = Array.from({ length: 12 }, (_, index) => `capped body ${index}\n` + "audit-line æøå\n".repeat(550));
-  const f = await harness({ bodies, usage: { tokens: 60_000, contextWindow: 100_000, percent: 60 } });
-  for (const turn of [1, 2]) {
-    const held = await f.run();
-    expect(f.calls).toHaveLength(turn * ROLLING_LIMITS.maxRequests);
-    expect(edits(held)).toEqual([]);
-    expect(customData(held).deferredCount).toBeGreaterThan(0);
-    f.commit(held);
-  }
+function cappedBodies() {
+  return Array.from({ length: 12 }, (_, index) => `capped body ${index}\n` + "audit-line æøå\n".repeat(550));
+}
+
+test("a pressure commit applies a full savings batch even with a classifier backlog", async () => {
+  const f = await harness({ bodies: cappedBodies(), usage: { tokens: 60_000, contextWindow: 100_000, percent: 60 } });
+  const held = await f.run();
+  expect(customData(held)).toMatchObject({ classifierDecisionCount: 4, pendingMaskCount: 4 });
+  expect(edits(held)).toEqual([]);
+  f.commit(held);
   const committed = await f.run();
-  expect(edits(committed)).toHaveLength(bodies.length);
-  expect(customData(committed)).toMatchObject({ pendingMaskCount: 0, deferredCount: 0 });
+  expect(edits(committed)).toHaveLength(8);
+  expect(customData(committed)).toMatchObject({ pendingMaskCount: 0, deferredCount: 4 });
+  f.commit(committed);
+  f.setUsage({ tokens: 90_000, contextWindow: 100_000, percent: 90 });
+  const remaining = await f.run();
+  expect(customData(remaining)).toMatchObject({ maskedCount: 4, deferredCount: 0 });
+});
+
+test("ready pending masks commit before another classifier request", async () => {
+  const f = await harness({ bodies: cappedBodies(), usage: { tokens: 47_000, contextWindow: 100_000, percent: 47 } });
+  f.commit(await f.run());
+  f.setUsage({ tokens: 90_000, contextWindow: 100_000, percent: 90 });
+  const result = await f.run();
+  expect(edits(result)).toHaveLength(4);
+  expect(customData(result)).toMatchObject({ requestCount: 0, deferredCount: 8 });
+});
+
+test("a failed verdict stays visible until the retry turn, even without intervening audits", async () => {
+  let failed = false;
+  const f = await harness({ classify: async (_ctx, request) => {
+    const result = response(request);
+    if (!failed) result.answers = {};
+    failed = true;
+    return result;
+  } });
+  const first = await f.run();
+  expect(customData(first).failedAttempts).toHaveLength(1);
+  f.commit(first);
+  const assistant = f.manager.getBranch().find(entry => entry.type === "message" && entry.message.role === "assistant");
+  if (assistant?.type !== "message" || assistant.message.role !== "assistant") throw Error("Missing assistant");
+  for (let turn = 0; turn < ROLLING_LIMITS.retryAfterTurns; turn++) {
+    expect(await f.run()).toBeUndefined();
+    f.manager.appendMessage({ ...assistant.message, content: [{ type: "text", text: "continuing" }], stopReason: "stop" });
+  }
+  expect(edits(await f.run())).toHaveLength(1);
+  expect(f.calls).toHaveLength(2);
+});
+test("failed batches leave the next turn's request budget for untouched results", async () => {
+  const f = await harness({ bodies: cappedBodies(), classify: async () => {
+    throw Error("Classifier unavailable");
+  } });
+  const first = await f.run();
+  f.commit(first);
+  const second = await f.run();
+  expect(edits(second)).toEqual([]);
+  const ids = f.calls.flatMap(call => Object.keys(call.questions));
+  expect(new Set(ids).size).toBe(8);
+  expect(customData(second)).toMatchObject({ deferredCount: 12, requestCount: 4 });
 });

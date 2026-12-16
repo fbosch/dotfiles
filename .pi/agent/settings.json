@@ -244,6 +244,8 @@
     "{\"source\":\"npm:pi-lens@4.6.0\",\"scope\":\"user\"}": "4.6.0",
     "{\"source\":\"npm:pi-codex-goal@0.7.22\",\"scope\":\"user\"}": "0.7.22",
     "{\"source\":\"npm:pi-context-view@0.10.0\",\"scope\":\"user\"}": "0.10.0",
-    "{\"source\":\"npm:pi-lens@4.6.1\",\"scope\":\"user\"}": "4.6.1"
+    "{\"source\":\"npm:pi-lens@4.6.1\",\"scope\":\"user\"}": "4.6.1",
+    "{\"source\":\"npm:pi-codex-goal@0.7.23\",\"scope\":\"user\"}": "0.7.23",
+    "{\"source\":\"npm:pi-lens@4.6.2\",\"scope\":\"user\"}": "4.6.2"
   }
 }

@@ -17,6 +17,7 @@ export const ROLLING_LIMITS = {
   historyBytes: 12_000,
   requestBytes: 24_000,
   maxRequests: 4,
+  retryAfterTurns: 4,
   deadlineMs: 60_000,
   minSavedTokens: 100,
   keepProbabilityCutoff: 0.35,
@@ -91,17 +92,14 @@ export function classificationDue(
 
 /**
  * Whether decided masks freeing `savedTokens` should be committed now rather than kept pending.
- * A pressure commit waits while classifiable output is still queued, so one commit carries it all.
  */
 export function commitReady(
   usage: Pick<ContextUsage, "tokens" | "contextWindow"> | undefined,
   savedTokens: number,
-  backlogQueued = false,
 ): boolean {
   if (!usage || usage.tokens === null || usage.contextWindow <= 0 || savedTokens <= 0) return false;
   const ratio = usage.tokens / usage.contextWindow;
   if (ratio >= ROLLING_LIMITS.forceCommitRatio) return true;
-  if (backlogQueued) return false;
   return ratio >= ROLLING_LIMITS.commitPressureRatio &&
     savedTokens >= ROLLING_LIMITS.commitBatchRatio * usage.contextWindow;
 }
@@ -578,6 +576,25 @@ export function readRollingAssessments(branch: readonly SessionEntry[]): Set<str
   return assessed;
 }
 
+const FailurePattern = { version: 1, failedAttempts: P.array(AssessmentPattern) };
+
+// Count assistant turns, not audits: cooldowns must expire even when no requests run.
+export function rollingQueue(branch: readonly SessionEntry[], candidates: readonly RollingCandidate[]) {
+  const lastFailure = new Map<string, number>();
+  let turn = 0;
+  for (const entry of branch) {
+    if (entry.type === "message" && entry.message.role === "assistant") turn++;
+    if (entry.type !== "custom" || entry.customType !== "context-masking-rolling" ||
+      !isMatching(FailurePattern, entry.data)) continue;
+    for (const item of entry.data.failedAttempts)
+      lastFailure.set(assessmentKey(item.sourceId, item.bodyDigest), turn);
+  }
+  const priority = (candidate: RollingCandidate) =>
+    lastFailure.get(assessmentKey(candidate.sourceId, candidate.bodyDigest)) ?? -ROLLING_LIMITS.retryAfterTurns;
+  return candidates
+    .filter(candidate => candidate.superseded || turn - priority(candidate) >= ROLLING_LIMITS.retryAfterTurns)
+    .sort((a, b) => priority(a) - priority(b));
+}
 const PendingPattern = {
   version: 1,
   pendingMasks: P.array(AssessmentPattern),

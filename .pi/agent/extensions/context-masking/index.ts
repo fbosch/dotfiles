@@ -34,6 +34,7 @@ import {
   readPendingMasks,
   recentGrowthPerTurn,
   readRollingAssessments,
+  rollingQueue,
   ROLLING_LIMITS,
   validateRollingDecisions,
   type RollingCandidate,
@@ -110,17 +111,19 @@ async function rollingBoundary(
   const pendingCandidates = unassessed.filter(isPending);
   const eligibleTokens = candidates.reduce((total, candidate) => total + candidate.estimatedTokens, 0);
   const usage = ctx.getContextUsage();
-  // With a context estimate, a due backlog of any size is classified so decisions are complete at commit.
   const minimumBacklog = usage && usage.tokens !== null ? 1 : ROLLING_LIMITS.triggerTokens;
   const estimatedSavings = (items: readonly RollingCandidate[]) => items.reduce((total, candidate) =>
     total + candidate.estimatedTokens - estimatedUtf8Tokens(placeholder(
       { entryId: candidate.sourceId, toolName: candidate.toolName, text: candidate.text, calls: candidate.calls },
       join(dependencies.artifactRoot(), sessionId, `${candidate.bodyDigest}.txt`),
     )), 0);
-  const assess = eligibleTokens >= minimumBacklog &&
-    classificationDue(usage, eligibleTokens, recentGrowthPerTurn(branch), estimatedSavings(pendingCandidates));
-  if (!assess && !commitReady(usage, estimatedSavings(pendingCandidates))) return undefined;
-  const classifiable = assess ? candidates : [];
+  const heldSavings = estimatedSavings(pendingCandidates);
+  // Don't spend a ready commit's deadline waiting for more classifier responses.
+  const ready = commitReady(usage, heldSavings);
+  const assess = !ready && eligibleTokens >= minimumBacklog &&
+    classificationDue(usage, eligibleTokens, recentGrowthPerTurn(branch), heldSavings);
+  const classifiable = assess ? rollingQueue(branch, candidates) : [];
+  if (!ready && !classifiable.length) return undefined;
 
   const timeout = AbortSignal.timeout(dependencies.deadlineMs ?? ROLLING_LIMITS.deadlineMs);
   const signals = [lifecycleSignal, timeout];
@@ -136,6 +139,8 @@ async function rollingBoundary(
   const deferredIds = new Set([...packed.deferred, ...packed.oversized]
     .filter((candidate) => !oversizedOld.includes(candidate))
     .map((candidate) => candidate.sourceId));
+  const failedAttempts: RollingCandidate[] = [];
+  let classifierDecisionCount = 0;
   const decisions = new Map<string, boolean>();
   for (const candidate of [...superseded, ...oversizedOld]) decisions.set(candidate.sourceId, false);
   const usageRecords: NonNullable<RollingClassifierResponse["usage"]>[] = [];
@@ -176,15 +181,16 @@ async function rollingBoundary(
         else usageUnavailable = true;
         const batchDecisions = validateRollingDecisions(result, batch.candidates);
         if (!batchDecisions) {
-          for (const candidate of batch.candidates) deferredIds.add(candidate.sourceId);
+          failedAttempts.push(...batch.candidates);
           continue;
         }
+        classifierDecisionCount += batchDecisions.size;
         for (const [sourceId, keep] of batchDecisions) decisions.set(sourceId, keep);
       } catch {
         classifierDurationMs += performance.now() - started;
         if (!isFresh(signal)) return undefined;
         usageUnavailable = true;
-        for (const candidate of batch.candidates) deferredIds.add(candidate.sourceId);
+        failedAttempts.push(...batch.candidates);
       }
     }
   }
@@ -193,8 +199,7 @@ async function rollingBoundary(
   const keptCandidates = candidates.filter((candidate) => decisions.get(candidate.sourceId) === true);
   const maskCandidates = candidates.filter((candidate) => decisions.get(candidate.sourceId) === false);
   const decidedMasks = [...pendingCandidates, ...maskCandidates];
-  // Candidates beyond this turn's request cap are still queued for classification.
-  const commit = commitReady(usage, estimatedSavings(decidedMasks), packed.deferred.length > 0);
+  const commit = commitReady(usage, estimatedSavings(decidedMasks));
   const archived = new Map<string, { candidate: RollingCandidate; item: MaskedItem }>();
   for (const candidate of commit ? decidedMasks : []) {
     if (!isFresh(signal)) return undefined;
@@ -292,6 +297,8 @@ async function rollingBoundary(
       usage: requestCount > 0 && !usageUnavailable && usageRecords.length === requestCount
         ? { status: "available", requests: usageRecords }
         : { status: "unavailable" },
+      classifierDecisionCount,
+      failedAttempts: failedAttempts.map(({ sourceId, bodyDigest }) => ({ sourceId, bodyDigest })),
       assessments,
     },
   });
