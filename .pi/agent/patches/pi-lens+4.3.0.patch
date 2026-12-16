@@ -1,8 +1,7 @@
 diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/index.js
 --- a/node_modules/pi-lens/dist/index.js
 +++ b/node_modules/pi-lens/dist/index.js
-@@ -26540,7 +26540,8 @@
-       retire(reason) {
+@@ -26541,6 +26541,7 @@ var init_session_scope = __esm({
          if (this.retiredReason !== void 0)
            return;
          this.retiredReason = reason ?? "shutdown";
@@ -10,7 +9,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
          this.life.bump();
          unbindScope(this);
        }
-@@ -33876,6 +33877,8 @@
+@@ -33876,6 +33877,8 @@ function queueDeferredMutation(ctx, sessionLive, stamp2, queued) {
    if (!sessionLive || entry.deferAutofix === false)
      return;
    for (const kind of ["autofix", "format"]) {
@@ -19,7 +18,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      const landed = runtime2.deferMutation?.(
        filePath,
        dispatchCwd,
-@@ -52924,9 +52927,141 @@
+@@ -52924,6 +52927,165 @@ async function buildWordIndexAsync(files2, shouldContinue = () => true) {
    compactWordIndexPostings(index);
    return index;
  }
@@ -56,10 +55,14 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +    }
 +  }
 +  const { fileTable, totalTokens, docCount, truncated } = index;
++  const wire = save && indexJob.snapshotRoot ? new TextEncoder().encode(JSON.stringify(serializeWordIndexFull(index).serialized)) : void 0;
++  const transfer = [arena.buffer, ends.buffer, names.buffer, counts.buffer];
++  if (wire)
++    transfer.push(wire.buffer);
 +  indexPort.postMessage({
 +    arena, tokens, ends, files, names, counts, fileTable, totalTokens, docCount, truncated,
-+    result, save, threadId
-+  }, [arena.buffer, ends.buffer, names.buffer, counts.buffer]);
++    result, save, threadId, wire
++  }, transfer);
 +}
 +async function receiveWordIndex(data, signal) {
 +  const { arena, tokens, ends, files, names, counts, fileTable, totalTokens, docCount } = data;
@@ -98,6 +101,26 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +  }
 +  return index;
 +}
++async function runStartupScanJob({ cwd, source, cachedScan }) {
++  init_project_snapshot();
++  init_startup_scan();
++  init_language_profile();
++  const start = Date.now();
++  const body = source?.body;
++  const snapshot = body && readSnapshotBody(body.path, body.gz).snapshot;
++  const verdict = cachedScan ?? snapshot?.startupScan;
++  const reused = !!verdict && isStartupScanVerdictFresh(verdict);
++  const scan = reused ? { ...verdict, cwd: path206.resolve(cwd) } : await resolveStartupScanContextAsync(cwd);
++  const profileStart = Date.now();
++  const profile = scan.canWarmCaches ? await detectProjectLanguageProfileAsync(scan.projectRoot ?? cwd) : void 0;
++  // Only return metadata used by hydration and snapshot merging, never the old postings.
++  const header = snapshot && {
++    version: snapshot.version, seq: snapshot.seq, cachedExports: snapshot.cachedExports,
++    projectRulesScan: snapshot.projectRulesScan, files: snapshot.files, symbols: snapshot.symbols,
++    reverseDeps: snapshot.reverseDeps, conventions: snapshot.conventions, languageProfile: snapshot.languageProfile
++  };
++  indexPort.postMessage({ scan, profile, header, reused, threadId, start, profileStart, end: Date.now() });
++}
 +async function runWordIndexJob({ root, maxFiles, snapshotRoot, effectiveSeq, unlockedThrough, source }) {
 +  init_word_index();
 +  init_project_snapshot();
@@ -114,7 +137,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +        const result = await refreshWordIndexIncrementally(index, root, void 0, { files, maxFiles });
 +        if (result.mode === "incremental") {
 +          result.timings.sourceWalkMs = sourceWalkMs;
-+          const save = !isProjectSnapshotFresh(snapshot, effectiveSeq, unlockedThrough) ||
++          const save = indexJob.saveScan || !isProjectSnapshotFresh(snapshot, effectiveSeq, unlockedThrough) ||
 +            result.refreshed > 0 || result.dropped > 0 || snapshot.wordIndex.truncated !== index.truncated;
 +          return sendWordIndex(index, result, save);
 +        }
@@ -133,9 +156,13 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +  init_word_index();
 +  signal?.throwIfAborted();
 +  const maxFiles = getWordIndexMaxFilesDerived(root);
-+  const worker = new Worker(new URL(import.meta.url), {
-+    workerData: { kind: "pi-lens-word-index", root, maxFiles, ...options }
-+  });
++  const data = await runLensWorker({ kind: "pi-lens-word-index", root, maxFiles, ...options }, signal);
++  const index = await receiveWordIndex(data, signal);
++  return { index, result: data.result, save: data.save, threadId: data.threadId, wire: data.wire };
++}
++async function runLensWorker(workerData, signal) {
++  signal?.throwIfAborted();
++  const worker = new Worker(new URL(import.meta.url), { workerData });
 +  let data;
 +  try {
 +    data = await new Promise((resolve, reject) => {
@@ -152,16 +179,13 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +    await worker.terminate();
 +  }
 +  signal?.throwIfAborted();
-+  const index = await receiveWordIndex(data, signal);
-+  return { index, result: data.result, save: data.save, threadId: data.threadId };
++  return data;
 +}
  function removeWordIndexDocument(index, filePath) {
    if (!index.forward)
      return false;
-   const tokenLineCounts = index.forward.get(filePath);
-   if (!tokenLineCounts)
-     return false;
-@@ -53144,12 +53279,12 @@
+@@ -53143,9 +53305,9 @@ async function refreshWordIndexIncrementally(index, root, shouldContinue = () =>
+     };
    }
    const { collectSourceFilesAsync: collectSourceFilesAsync2 } = await Promise.resolve().then(() => (init_source_filter(), source_filter_exports));
 -  const maxFiles = getWordIndexMaxFilesDerived(root);
@@ -172,11 +196,8 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      maxFiles,
      prioritizeCodeKinds: true,
      includeNamedFiles: true
-   });
-   const sourceWalkMs = Date.now() - sourceWalkStartMs;
-   if (!shouldContinue())
-     throw new Error("word index refresh superseded");
-@@ -53978,32 +54113,31 @@
+@@ -53977,8 +54139,7 @@ function triggerBackgroundWordIndexBuild(cwd, dbg2, options = {}) {
+     const startMs = Date.now();
      try {
        const { loadProjectSnapshot: loadProjectSnapshot2, saveProjectSnapshot: saveProjectSnapshot2, PROJECT_SNAPSHOT_VERSION: PROJECT_SNAPSHOT_VERSION2 } = await Promise.resolve().then(() => (init_project_snapshot(), project_snapshot_exports));
 -      const docs = await collectWordIndexDocs(key2);
@@ -185,33 +206,19 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
        const existing = loadProjectSnapshot2(key2);
        const snapshot = existing ?? {
          version: PROJECT_SNAPSHOT_VERSION2,
-         projectRoot: key2,
-         generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-         seq: 0,
-         files: {},
-         symbols: {},
-         reverseDeps: {},
-         cachedExports: []
-       };
-       snapshot.generatedAt = (/* @__PURE__ */ new Date()).toISOString();
-       snapshot.wordIndex = serializeWordIndex(index);
-       saveProjectSnapshot2(key2, snapshot);
-       notifyWordIndexPublished(key2, index, "cold_query");
-       dbg2?.(`word-index cold-build: ${index.docCount} files, ${index.postings.size} tokens (${Date.now() - startMs}ms)`);
-       logWordIndex({
-         phase: "cold_build",
-         cwd: key2,
-         trigger: "cold_query",
-         durationMs: Date.now() - startMs,
-         indexedFileCount: index.docCount,
-         tokens: index.postings.size,
+@@ -54005,7 +54166,7 @@ function triggerBackgroundWordIndexBuild(cwd, dbg2, options = {}) {
          postingEntries: countWordIndexPostingEntries(index),
          residentBytes: estimateWordIndexResidentBytes(index),
          truncated: index.truncated,
 -        skipped: docs.skipped
 +        skipped: result.skipped
        });
-@@ -54638,30 +54772,39 @@
+       buildStatuses.delete(statusKey);
+     } catch (err) {
+@@ -54635,6 +54796,15 @@ function loadProjectSnapshotExportsAndRules(cwd) {
+     return null;
+   return readSnapshotExportsAndRulesBody(body.path, body.gz);
+ }
 +// A pending in-memory snapshot may supersede disk. Rebuild from source rather
 +// than cloning its entire word index on the UI thread or reading stale data.
 +function wordIndexSnapshotSource(cwd) {
@@ -224,34 +231,104 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
  function loadProjectSnapshotInternal(cwd, requireWordIndex) {
    const key2 = normalizeMapKey(cwd);
    const body = resolveSnapshotBodyPath(cwd);
-   const authoritative = authoritativeSnapshots.get(key2);
-   if (authoritative) {
+@@ -54643,6 +54813,10 @@ function loadProjectSnapshotInternal(cwd, requireWordIndex) {
      const notSuperseded = body === null || body.mtimeMs <= authoritative.knownMtime && body.size === authoritative.knownSize;
      if (notSuperseded) {
        touchAuthoritativeSnapshot(key2, authoritative);
++      // Only a concurrent full-index reader needs the object before persistence completes.
++      const bytes = preparedWordIndexes.get(authoritative.snapshot);
++      if (requireWordIndex && bytes && !authoritative.snapshot.wordIndex)
++        authoritative.snapshot.wordIndex = JSON.parse(new TextDecoder().decode(bytes));
        return authoritative.snapshot;
      }
      deleteAuthoritativeSnapshot(key2);
-   }
-   if (!body) {
-     snapshotParseCache.delete(getProjectSnapshotPath(cwd));
-     return null;
-   }
-   const cacheKey = body.path;
-   const cached = snapshotParseCache.get(cacheKey);
-   if (cached && cached.mtimeMs === body.mtimeMs && cached.size === body.size) {
-     if (!requireWordIndex || !cached.snapshot || cached.snapshot.wordIndex) {
-       return cached.snapshot;
+@@ -54860,7 +55034,7 @@ function reconcileAuthoritativeAfterWrite(pending4, rawBytes) {
+   const entry = authoritativeSnapshots.get(pending4.key);
+   if (!entry || entry.snapshot !== pending4.snapshot)
+     return;
+-  if (pending4.snapshot.wordIndex) {
++  if (pending4.snapshot.wordIndex || preparedWordIndexes.has(pending4.snapshot)) {
+     try {
+       const stat7 = fs58.statSync(pending4.gzPath);
+       cacheParsedSnapshot(pending4.gzPath, {
+@@ -54965,10 +55139,14 @@ function promoteSnapshotBody(pending4, body, record6) {
+   });
+   return false;
+ }
++const preparedWordIndexes = new WeakMap();
+ function serializeSnapshotBody(snapshot) {
+   const started = performance.now();
+   const stored = storedSnapshot(snapshot);
+-  const spliced = stored.wordIndex === void 0 ? void 0 : spliceWordIndexBody(stored);
++  const wire = preparedWordIndexes.get(snapshot);
++  const spliced = wire || stored.wordIndex !== void 0 ? spliceWordIndexBody(stored, wire) : void 0;
++  if (wire && !spliced)
++    throw new Error("Missing prepared word index placeholder");
+   const bytes = spliced?.bytes ?? new TextEncoder().encode(JSON.stringify(stored));
+   return {
+     bytes,
+@@ -54976,7 +55154,7 @@ function serializeSnapshotBody(snapshot) {
+     wordIndexWireBytes: spliced?.wordIndexWireBytes
+   };
+ }
+-function spliceWordIndexBody(stored) {
++function spliceWordIndexBody(stored, wire) {
+   const marker = WORD_INDEX_PLACEHOLDER_JSON;
+   const head = JSON.stringify({ ...stored, wordIndex: WORD_INDEX_PLACEHOLDER });
+   const at = head.indexOf(marker);
+@@ -54984,13 +55162,16 @@ function spliceWordIndexBody(stored) {
+     return void 0;
+   const prefix2 = head.slice(0, at + WORD_INDEX_KEY_JSON.length);
+   const suffix = head.slice(at + marker.length);
+-  const wordIndex = JSON.stringify(stored.wordIndex);
++  const wordIndex = wire ?? JSON.stringify(stored.wordIndex);
+   const prefixBytes = Buffer.byteLength(prefix2);
+   const wordIndexWireBytes = Buffer.byteLength(wordIndex);
+   const bytes = new Uint8Array(prefixBytes + wordIndexWireBytes + Buffer.byteLength(suffix));
+   const encoder = new TextEncoder();
+   encoder.encodeInto(prefix2, bytes.subarray(0, prefixBytes));
+-  encoder.encodeInto(wordIndex, bytes.subarray(prefixBytes, prefixBytes + wordIndexWireBytes));
++  if (wire)
++    bytes.set(wire, prefixBytes);
++  else
++    encoder.encodeInto(wordIndex, bytes.subarray(prefixBytes, prefixBytes + wordIndexWireBytes));
+   encoder.encodeInto(suffix, bytes.subarray(prefixBytes + wordIndexWireBytes));
+   return { bytes, wordIndexWireBytes };
+ }
+@@ -55503,7 +55684,7 @@ function buildProjectSnapshotFromRuntime(args) {
+       projectSeq: args.runtime.projectSeq,
+       fileSeqByPath: args.runtime.getFileSeqEntries()
+     },
+-    wordIndex: args.runtime.wordIndex ? serializeWordIndex(args.runtime.wordIndex) : void 0,
++    wordIndex: !args.preparedIndex && args.runtime.wordIndex ? serializeWordIndex(args.runtime.wordIndex) : void 0,
+     projectRulesScan: args.runtime.projectRulesScan,
+     startupScan: args.startupScan,
+     languageProfile: args.languageProfile,
+@@ -55539,7 +55720,7 @@ function saveRuntimeProjectSnapshot(args) {
+   try {
+     if (typeof args.runtime.projectSeq !== "number")
+       return;
+-    const existing = loadProjectSnapshot(args.cwd);
++    const existing = args.preparedIndex ? args.preparedIndex.header : loadProjectSnapshot(args.cwd);
+     let conventions = args.conventions ?? existing?.conventions;
+     if (!conventions) {
+       try {
+@@ -55554,11 +55735,13 @@ function saveRuntimeProjectSnapshot(args) {
+       languageProfile: args.languageProfile ?? existing?.languageProfile,
+       conventions
+     });
++    if (args.preparedIndex)
++      preparedWordIndexes.set(snapshot, args.preparedIndex.wire);
+     if (existing) {
+       snapshot.files = existing.files ?? {};
+       snapshot.symbols = existing.symbols ?? {};
+       snapshot.reverseDeps = existing.reverseDeps ?? {};
+-      if (!snapshot.wordIndex && existing.wordIndex && existing.seq === snapshot.seq && (snapshot.incomplete || !existing.incomplete)) {
++      if (!args.preparedIndex && !snapshot.wordIndex && existing.wordIndex && existing.seq === snapshot.seq && (snapshot.incomplete || !existing.incomplete)) {
+         snapshot.wordIndex = existing.wordIndex;
+       }
      }
-   }
-   const { snapshot, rawBytes } = readSnapshotBody(body.path, body.gz);
-   const cacheSnapshot = withoutWordIndex(snapshot);
-   if (rawBytes > 0 && (rawBytes <= SNAPSHOT_PARSE_CACHE_MAX_BYTES || snapshot?.wordIndex)) {
-     cacheParsedSnapshot(cacheKey, {
-       mtimeMs: body.mtimeMs,
-       size: body.size,
-       snapshot: cacheSnapshot
-@@ -58209,12 +58352,69 @@
+@@ -58209,11 +58392,68 @@ function spendEmptyFirstPublishHold(state9, normalizedPath, emptyFirstPublish, d
    });
    return true;
  }
@@ -320,8 +397,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      const normalizedPath = normalizeMapKey(filePath);
      const docVersion = params.version;
      if (docVersion === void 0 && getStrategy(state9.serverId, state9.launchVariant).publishesOnClose) {
-       return;
-@@ -63604,20 +63804,18 @@
+@@ -63604,21 +63844,19 @@ var init_auxiliary = __esm({
      FallowServer = {
        orphanProcess: { names: ["fallow-lsp"], images: ["fallow-lsp.exe"] },
        id: "fallow",
@@ -353,7 +429,8 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +        }, false);
        }
      };
-@@ -65872,7 +66070,6 @@
+   }
+@@ -65872,7 +66110,6 @@ var init_server = __esm({
        ZizmorServer,
        TyposServer,
        FallowServer
@@ -361,7 +438,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      ];
    }
  });
-@@ -92648,24 +92845,12 @@
+@@ -92648,24 +92885,12 @@ var init_auxiliary_lsp = __esm({
        {
          serverId: "fallow",
          tool: "fallow",
@@ -391,17 +468,28 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
        }
      ];
      profileForSourceCache = /* @__PURE__ */ new Map();
-@@ -134841,129 +135026,52 @@
-   return items;
- }
- async function buildOrRefreshWordIndex(args) {
-   const { runtime: runtime2, sessionGeneration, analysisRoot, snapshotRoot, dbg: dbg2 } = args;
+@@ -134694,11 +134919,10 @@ async function igniteDominantLanguageWarm(cwd, runtime2, sessionGeneration, dbg2
+     if (!runtime2.isCurrentSession(sessionGeneration))
+       return;
+     const lspService = (await loadLspService()).getLSPService();
+-    const { collectSourceFilesAsync: collectSourceFilesAsync2 } = await Promise.resolve().then(() => (init_source_filter(), source_filter_exports));
+     const { CODE_KINDS: CODE_KINDS2, detectFileKind: detectFileKind2 } = await Promise.resolve().then(() => (init_file_kinds(), file_kinds_exports));
+-    const files2 = await collectSourceFilesAsync2(cwd, {
+-      inspectGeneratedHeaders: false
+-    });
++    const scope = runtime2.sessionScope;
++    scope.wordIndexAbort ??= new AbortController();
++    const { files: files2 } = await runLensWorker({ kind: "pi-lens-lsp-scan", cwd }, scope.wordIndexAbort.signal);
+     if (!runtime2.isCurrentSession(sessionGeneration))
+       return;
+     const counts = /* @__PURE__ */ new Map();
+@@ -134845,125 +135069,58 @@ async function buildOrRefreshWordIndex(args) {
    if (!runtime2.isCurrentSession(sessionGeneration))
      return;
    const startMs = Date.now();
 -  let rebuildPreflightFiles;
--  const latestSeq = readLatestProjectSequence(snapshotRoot, snapshotSequenceBase(snapshotRoot));
--  const effectiveSeq = runtime2.projectSeq ?? latestSeq.projectSeq;
+   const latestSeq = readLatestProjectSequence(snapshotRoot, snapshotSequenceBase(snapshotRoot));
+   const effectiveSeq = runtime2.projectSeq ?? latestSeq.projectSeq;
 -  const snapshotLoadStartMs = Date.now();
 -  const snapshot = loadProjectSnapshot(snapshotRoot);
 -  const snapshotLoadMs = Date.now() - snapshotLoadStartMs;
@@ -484,25 +572,54 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 -  if (!runtime2.isCurrentSession(sessionGeneration))
 -    return;
 -  let rebuiltIndex;
--  try {
++  const scope = runtime2.sessionScope;
++  scope.wordIndexAbort ??= new AbortController();
++  let job;
+   try {
 -    rebuiltIndex = await buildWordIndexAsync2(docs, () => runtime2.isCurrentSession(sessionGeneration));
 -  } catch (err) {
 -    if (!runtime2.isCurrentSession(sessionGeneration)) {
 -      dbg2("session_start word-index: rebuild superseded");
--      return;
++    job = await buildWordIndexOffThread(analysisRoot, {
++      snapshotRoot, effectiveSeq, unlockedThrough: latestSeq.unlockedThrough,
++      source: wordIndexSnapshotSource(snapshotRoot), saveScan: !args.warm.reused
++    }, scope.wordIndexAbort.signal);
++  } catch (error) {
++    if (!runtime2.isCurrentSession(sessionGeneration))
+       return;
 -    }
 -    throw err;
--  }
--  if (!runtime2.isCurrentSession(sessionGeneration))
--    return;
++    throw error;
+   }
+   if (!runtime2.isCurrentSession(sessionGeneration))
+     return;
 -  runtime2.wordIndex = rebuiltIndex;
 -  notifyWordIndexPublished2(snapshotRoot, rebuiltIndex, "session_start");
 -  saveRuntimeProjectSnapshot({ cwd: snapshotRoot, runtime: runtime2, dbg: dbg2 });
 -  dbg2(`session_start word-index: rebuilt (absent/stale, seq=${effectiveSeq}) ${runtime2.wordIndex.docCount} files, ${runtime2.wordIndex.postings.size} tokens (${Date.now() - startMs}ms)`);
--  logWordIndex({
++  const { index, result, save } = job;
++  runtime2.wordIndex = index;
++  notifyWordIndexPublished(snapshotRoot, index, "session_start");
++  const saveStart = Date.now();
++  if (save) {
++    // Refuse to merge metadata from an older body over a newer publisher.
++    const current = wordIndexSnapshotSource(snapshotRoot);
++    const previous = args.source;
++    const unchanged = current && previous && current.body?.mtimeMs === previous.body?.mtimeMs &&
++      current.body?.size === previous.body?.size && current.body?.path === previous.body?.path;
++    const header = unchanged ? args.warm.header : loadProjectSnapshotWithoutWordIndex(snapshotRoot);
++    saveRuntimeProjectSnapshot({
++      cwd: snapshotRoot, runtime: runtime2, dbg: dbg2, startupScan: args.warm.scan,
++      languageProfile: args.warm.profile, preparedIndex: { header, wire: job.wire }
++    });
++  }
++  const durationMs = Date.now() - startMs;
++  dbg2(`session_start word-index: ${result.mode} on worker ${job.threadId} (${index.docCount} files, ${durationMs}ms)`);
+   logWordIndex({
 -    phase: "full_rebuild",
--    cwd: snapshotRoot,
--    trigger: "session_start",
++    phase: result.mode === "full" ? "full_rebuild" : "incremental_refresh",
+     cwd: snapshotRoot,
+     trigger: "session_start",
 -    durationMs: Date.now() - startMs,
 -    indexedFileCount: runtime2.wordIndex.docCount,
 -    tokens: runtime2.wordIndex.postings.size,
@@ -510,43 +627,6 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 -    residentBytes: estimateWordIndexResidentBytes2(runtime2.wordIndex),
 -    truncated: runtime2.wordIndex.truncated,
 -    skipped: docs.skipped
--  });
--  return {
--    mode: "full",
--    refreshed: runtime2.wordIndex.docCount,
--    dropped: 0,
--    skipped: docs.skipped,
--    reused: 0
--  };
-+  const latestSeq = readLatestProjectSequence(snapshotRoot, snapshotSequenceBase(snapshotRoot));
-+  const effectiveSeq = runtime2.projectSeq ?? latestSeq.projectSeq;
-+  const scope = runtime2.sessionScope;
-+  scope.wordIndexAbort ??= new AbortController();
-+  let job;
-+  try {
-+    job = await buildWordIndexOffThread(analysisRoot, {
-+      snapshotRoot, effectiveSeq, unlockedThrough: latestSeq.unlockedThrough,
-+      source: wordIndexSnapshotSource(snapshotRoot)
-+    }, scope.wordIndexAbort.signal);
-+  } catch (error) {
-+    if (!runtime2.isCurrentSession(sessionGeneration))
-+      return;
-+    throw error;
-+  }
-+  if (!runtime2.isCurrentSession(sessionGeneration))
-+    return;
-+  const { index, result, save } = job;
-+  runtime2.wordIndex = index;
-+  notifyWordIndexPublished(snapshotRoot, index, "session_start");
-+  const saveStart = Date.now();
-+  if (save)
-+    saveRuntimeProjectSnapshot({ cwd: snapshotRoot, runtime: runtime2, dbg: dbg2 });
-+  const durationMs = Date.now() - startMs;
-+  dbg2(`session_start word-index: ${result.mode} on worker ${job.threadId} (${index.docCount} files, ${durationMs}ms)`);
-+  logWordIndex({
-+    phase: result.mode === "full" ? "full_rebuild" : "incremental_refresh",
-+    cwd: snapshotRoot,
-+    trigger: "session_start",
 +    durationMs,
 +    indexedFileCount: index.docCount,
 +    tokens: index.postings.size,
@@ -558,12 +638,113 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +    dropped: result.dropped,
 +    skipped: result.skipped,
 +    reused: result.reused
-+  });
+   });
+-  return {
+-    mode: "full",
+-    refreshed: runtime2.wordIndex.docCount,
+-    dropped: 0,
+-    skipped: docs.skipped,
+-    reused: 0
+-  };
 +  return { ...result, workerThreadId: job.threadId };
  }
  function recordStaleScanSkip(err, dbg2) {
    if (!isStaleExtensionCtxError(err))
-@@ -151394,10 +151502,11 @@
+@@ -135553,49 +135710,37 @@ async function handleSessionStart(deps) {
+         try {
+           warmupDbg("warmup: starting background warmup");
+           const scanContextStartedAt = Date.now();
+-          const startupScanModule = await Promise.resolve().then(() => (init_startup_scan(), startup_scan_exports));
+-          const languageProfileModule = await Promise.resolve().then(() => (init_language_profile(), language_profile_exports));
++          init_startup_scan();
++          init_language_profile();
++          if (!deps.runtime.isCurrentSession(sessionGenerationAtStart))
++            return;
++          const scope = deps.runtime.sessionScope;
++          scope.wordIndexAbort ??= new AbortController();
+           const warmupSnapshotRoot = resolveSnapshotRoot(warmupCwd);
+-          const cachedSnapshot = loadProjectSnapshot(warmupSnapshotRoot);
++          const source = wordIndexSnapshotSource(warmupSnapshotRoot);
++          const pending = source ? null : loadProjectSnapshotWithoutWordIndex(warmupSnapshotRoot);
++          const warm = await runLensWorker({
++            kind: "pi-lens-startup-scan", cwd: warmupCwd, source, cachedScan: pending?.startupScan
++          }, scope.wordIndexAbort.signal);
++          if (!deps.runtime.isCurrentSession(sessionGenerationAtStart))
++            return;
++          const { scan, profile, threadId: workerThreadId } = warm;
++          const cachedSnapshot = pending ?? warm.header;
++          startupScanContextCache.set(startupScanCacheKey(warmupCwd, {}), scan);
+           warmupOwnSnapshotRead = cachedSnapshot ? {
+             version: cachedSnapshot.version,
+             seq: cachedSnapshot.seq,
+             cachedExports: cachedSnapshot.cachedExports,
+             projectRulesScan: cachedSnapshot.projectRulesScan
+           } : null;
+-          const cachedVerdict = cachedSnapshot?.startupScan;
+-          let scan;
+-          if (cachedVerdict && startupScanModule.isStartupScanVerdictFresh(cachedVerdict)) {
+-            scan = { ...cachedVerdict, cwd: path209.resolve(warmupCwd) };
+-            warmupDbg(`warmup: scan-context reused from cache (canWarm=${scan.canWarmCaches}${scan.reason ? `, reason=${scan.reason}` : ""})`);
+-          } else {
+-            scan = await startupScanModule.resolveStartupScanContextAsync(warmupCwd);
+-            logLatency({
+-              type: "phase",
+-              phase: "session_start_scan_context_compute",
+-              filePath: warmupCwd,
+-              startedAt: new Date(scanContextStartedAt).toISOString(),
+-              durationMs: Date.now() - scanContextStartedAt,
+-              metadata: { mode: "quick-background" }
+-            });
+-            warmupDbg(`warmup: scan-context done in ${Date.now() - warmupStartedAt}ms (canWarm=${scan.canWarmCaches})`);
+-            if (deps.runtime.isCurrentSession(sessionGenerationAtStart)) {
+-              saveRuntimeProjectSnapshot({
+-                cwd: warmupSnapshotRoot,
+-                runtime: deps.runtime,
+-                startupScan: scan,
+-                dbg: warmupDbg
+-              });
+-            }
+-          }
+           logLatency({
+-            type: "phase",
+-            phase: "warmup_scan_context",
+-            filePath: warmupCwd,
++            type: "phase", phase: "warmup_scan_context", filePath: warmupCwd,
+             startedAt: new Date(scanContextStartedAt).toISOString(),
+-            durationMs: Date.now() - scanContextStartedAt
++            durationMs: warm.profileStart - warm.start, metadata: { workerThreadId, reused: warm.reused }
+           });
+           if (!scan.canWarmCaches) {
++            if (!warm.reused)
++              saveRuntimeProjectSnapshot({ cwd: warmupSnapshotRoot, runtime: deps.runtime, startupScan: scan, dbg: warmupDbg });
+             warmupDbg(`warmup: skipping language-profile (canWarm=false, reason=${scan.reason ?? "unknown"})`);
+             notifyStartupWarmSkip({
+               scan,
+@@ -135607,18 +135752,15 @@ async function handleSessionStart(deps) {
+             return;
+           }
+           const languageRoot = scan.projectRoot ?? warmupCwd;
+-          const languageProfileStartedAt = Date.now();
+-          await languageProfileModule.detectProjectLanguageProfileAsync(languageRoot);
+-          warmupDbg(`warmup: language-profile done in ${Date.now() - languageProfileStartedAt}ms`);
++          languageProfileCache.set(normalizeMapKey(languageRoot), profile);
+           logLatency({
+-            type: "phase",
+-            phase: "warmup_language_profile",
+-            filePath: warmupCwd,
+-            startedAt: new Date(languageProfileStartedAt).toISOString(),
+-            durationMs: Date.now() - languageProfileStartedAt
++            type: "phase", phase: "warmup_language_profile", filePath: warmupCwd,
++            startedAt: new Date(warm.profileStart).toISOString(),
++            durationMs: warm.end - warm.profileStart, metadata: { workerThreadId }
+           });
+           const wordIndexStartedAt = Date.now();
+           const wordIndexResult = await buildOrRefreshWordIndex({
++            warm, source,
+             runtime: deps.runtime,
+             // #5911: the arming session's generation, never the one current
+             // at fire: a session started inside the delay supersedes this
+@@ -151394,10 +151536,11 @@ async function analysePipeline(ctx, deps, writeHold) {
    const writersAllowed = allowAutonomousWriters && ctx.bytesAuthored !== false;
    const formatDeferred = writersAllowed && !autoformatDisabled && !immediateFormat && !!fileContent;
    if (writersAllowed && !autoformatDisabled && immediateFormat && fileContent) {
@@ -576,7 +757,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      formattersUsed = formatResult.formattersUsed;
      formatFailures = formatResult.formatFailures;
      fileContent = formatResult.fileContent;
-@@ -151810,6 +151919,7 @@
+@@ -151810,6 +151953,7 @@ ${withheldBlockerLine}` : withheldBlockerLine;
      cascadePromise,
      isError: false,
      fileModified,
@@ -584,10 +765,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      checkedClean,
      postWriteStateHash,
      writeIndex: ctx.telemetry?.writeIndex,
-@@ -156866,10 +156976,24 @@
-           });
-           observedDelivery.abandoned = !observedDispatchOutcome;
-           if (observedDispatchOutcome?.crashed) {
+@@ -156869,6 +157013,20 @@ async function handleToolResult(deps) {
              dbg2(`tool_result: pipeline analysis crashed for the observed mutation on ${observedPath}; the recorded edit stands, analysis did not run this turn`);
              return observedDispatchOutcome.response;
            }
@@ -608,14 +786,16 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
            if (observedDispatchOutcome) {
              publishInlineVerdict({
                cascadeWrite: observedDispatchOutcome.cascadeWrite,
-               runtime: runtime2,
-@@ -157226,4 +157350,4 @@
+@@ -157224,7 +157382,7 @@ async function handleToolResult(deps) {
+     dbg2(`tool_result: queued deferred autofix for ${filePath}`);
+   }
    let formatQueued = false;
 -  if (resultLive && !result.isError && bytesAuthored && mayDefer && !getFlag("no-autoformat", filePath) && (autofixMode === "deferred" || !getFlag("immediate-format")) && nodeFs15.existsSync(filePath)) {
 +  if (resultLive && !result.isError && bytesAuthored && mayDefer && !getFlag("no-autoformat", filePath) && !getFlag("immediate-format") && nodeFs15.existsSync(filePath)) {
      const isNewlyQueued = runtime2.deferFormat(filePath, dispatchCwd, event.toolName, turnStateCwd, deps.sessionId, resolutionBasis, analysisRootMode);
      formatQueued = true;
-@@ -157368,5 +157492,19 @@
+     dbg2(`tool_result: queued deferred format for ${filePath}`);
+@@ -157368,6 +157526,20 @@ async function handleToolResult(deps) {
      };
    }
    let output = result.output;
@@ -635,7 +815,8 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
 +    output = `${output ? `${output}\n\n` : ""}${fallowText}`;
    if (behaviorWarnings.length > 0 && !result.hasBlockers) {
      output += `
-@@ -168366,7 +168504,11 @@
+
+@@ -168366,7 +168538,11 @@ function observePrefixDivergence(state9, resultMessages, injectedPositions) {
      divergedAtInjection: atInjection
    };
  }
@@ -647,7 +828,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    try {
      const existingMessages = args.existingMessages ?? [];
      const resultMessages = args.resultMessages ?? existingMessages;
-@@ -168477,6 +168619,8 @@
+@@ -168477,6 +168653,8 @@ function observeCacheContext(args) {
    }
  }
  function logCacheUsage(message, dbg2, context) {
@@ -656,7 +837,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    try {
      if (!message || typeof message !== "object")
        return;
-@@ -168765,7 +168909,9 @@
+@@ -168765,6 +168943,8 @@ function recordSessionHash(key2, hash) {
      cell3.prefixHash = hash;
  }
  function observeCachePrefix(messages, turnIndex, sessionId, sessionRole, dbg2) {
@@ -665,8 +846,8 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    try {
      if (!messages || messages.length === 0)
        return "empty";
-     const first = messages[0];
-@@ -168880,18 +169026,24 @@
+@@ -168879,10 +169059,14 @@ function clearCachePrefixSession(sessionId, sessionRole) {
+   cell3.attribution = void 0;
  }
  function recordTurnEndAdvisoryBytes(sessionId, bytes, sessionRole = "primary") {
 +  if (!CACHE_TELEMETRY_ENABLED)
@@ -680,7 +861,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    const state9 = attributionFor(sessionLookupKey(args.sessionId, args.sessionRole));
    const bytes = Number.isFinite(args.bytes) ? Math.max(0, Math.floor(args.bytes)) : 0;
    state9.toolResultBytes = Math.min(MAX_ATTRIBUTION_BYTES, state9.toolResultBytes + bytes);
-   if (args.truncated === true)
+@@ -168890,6 +169074,8 @@ function recordToolResultDelivery(args) {
      state9.toolResultsTruncated += 1;
  }
  function emitCacheUsageSummaryAtSessionEnd(sessionId, sessionRole) {
@@ -689,9 +870,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    const key2 = sessionLookupKey(sessionId, sessionRole);
    const cell3 = cacheCellOf(key2, false);
    const state9 = cell3?.attribution;
-   if (!cell3 || !state9 || state9.summary.usageRecords === 0)
-     return;
-@@ -169989,6 +170141,9 @@
+@@ -169989,6 +170175,9 @@ function activateExtension(hostPi) {
      shouldStampReadGuard() {
        return !getBridgeFlag(_bridgeGetFlag, "mutation");
      },
@@ -701,7 +880,8 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
      dbg
    };
    const ioBridgeDeps = {
-@@ -170984,7 +171139,40 @@
+@@ -170983,6 +171172,39 @@ ${degradationLines.join("\n")}` : "";
+       sessionId: getStableSessionId(ctx)
      });
    });
 +  let hashlineReadToolPromise;
@@ -740,9 +920,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
    const onToolResult = async (event, ctx) => {
      const hookEntryMs = Date.now();
      rememberOwnEventCtx(ctx);
-     if (!lensEnabled)
-       return;
-@@ -171032,7 +171220,8 @@
+@@ -171032,6 +171254,7 @@ ${degradationLines.join("\n")}` : "";
          readGuard: runtime.readGuardFor(getStableSessionId(ctx)),
          agentBehaviorRecord: (toolName, filePath, progress) => (resident?.agentBehaviorClient ?? getAgentBehaviorClient()).recordToolCall(toolName, filePath, progress),
          formatBehaviorWarnings: (warnings) => (resident?.agentBehaviorClient ?? getAgentBehaviorClient()).formatWarnings(warnings),
@@ -750,8 +928,7 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
          // #791: tags any deferred-format record queued from this tool_result
          // with the STABLE session id of the ctx that produced it, so a
          // later agent_end can tell its own queued work apart from a
-         // concurrent in-process secondary session's.
-@@ -171695,7 +171884,7 @@
+@@ -171695,7 +171918,7 @@ ${degradationLines.join("\n")}` : "";
    });
    try {
      pi.on?.("message_end", (event, ctx) => {
@@ -760,15 +937,26 @@ diff --git a/node_modules/pi-lens/dist/index.js b/node_modules/pi-lens/dist/inde
          return;
        try {
          const sessionId = getStableSessionId(ctx);
-@@ -171915,6 +172104,11 @@
+@@ -171914,6 +172137,22 @@ function index_default(pi) {
+   return runInConsoleCaptureWindow(() => activateExtension(pi));
  }
  closeModuleLoadConsoleWindow();
-+if (indexPort && indexJob?.kind === "pi-lens-word-index") {
-+  runWordIndexJob(indexJob).catch(error => {
++async function runLspScanJob({ cwd }) {
++  init_source_filter();
++  const files = await collectSourceFilesAsync(cwd, { inspectGeneratedHeaders: false });
++  indexPort.postMessage({ files, threadId });
++}
++const lensWorkerJobs = new Map([
++  ["pi-lens-startup-scan", runStartupScanJob],
++  ["pi-lens-word-index", runWordIndexJob],
++  ["pi-lens-lsp-scan", runLspScanJob]
++]);
++if (indexPort && lensWorkerJobs.has(indexJob?.kind)) {
++  const run = lensWorkerJobs.get(indexJob.kind);
++  run(indexJob).catch(error => {
 +    setImmediate(() => { throw error; });
 +  });
 +}
  export {
    createHostPorts,
    index_default as default
- };

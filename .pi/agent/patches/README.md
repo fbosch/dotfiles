@@ -3,7 +3,7 @@
 Tracked patches preserve local changes to pinned Pi extensions:
 - `@ff-labs+pi-fff+0.11.0.patch` disables FFF's native watcher on macOS, forwards Git-status metadata for `@` suggestions, and marks the bounded find and grep tools for read-only programmatic dispatch.
 - `pi-hashline-edit-pro+6.0.1.patch` is rebased onto 7.1.1. It keeps one registry identity when Pi exposes a session file after early tool calls, preserving served anchors and reclamation state; it also keeps source type-safe under the local ES2022 and exact-optional checks and exposes processed image payloads and notes to codemode's `image()`.
-- `pi-lens+4.3.0.patch` is rebased onto 4.6.2. A worker thread selects files, builds the word index and refreshes it at session start. Pi publishes the result only if the session is still active. The patch also refreshes hashline anchors after immediate formatting, avoids duplicate deferred formatting, and reports new Fallow findings as advisories after edits.
+- `pi-lens+4.3.0.patch` is rebased onto 4.6.2. During startup, workers scan the project, detect languages, build or refresh the word index and encode it for the snapshot. Pi publishes the result only if the session is still active. The patch also refreshes hashline anchors after immediate formatting, avoids duplicate deferred formatting, and reports new Fallow findings as advisories after edits.
 
 Pi Lens prompt-cache telemetry is disabled by the patch. It skips conversation hashing, cache-usage attribution, and cache summaries without changing context injection, LSP diagnostics, or formatting. Other Pi Lens logs remain enabled.
 
