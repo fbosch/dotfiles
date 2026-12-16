@@ -307,7 +307,7 @@ export async function runCompactedFacts(
       ...request.options,
       onPayload: async (payload, selectedModel) => {
         const replacement = await request.options?.onPayload?.(payload, selectedModel);
-        return applyFastServiceTierForPayload(replacement ?? payload) ?? replacement;
+        return applyFastServiceTierForPayload(replacement ?? payload, selectedModel) ?? replacement;
       },
     });
     pending.push(

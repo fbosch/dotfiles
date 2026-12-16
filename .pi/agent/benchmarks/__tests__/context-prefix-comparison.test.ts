@@ -47,11 +47,12 @@ describe("prefix-compaction comparison contract", () => {
   test("routes fast aliases for native summaries and preserves captured prefix replacements", () => {
     const input = [{ role: "user", content: "Approved: blue" }];
     const payload = { model: "gpt-6-luna-fast", store: false, input };
-    const routed = routeFastPayload(payload);
+    const model = { provider: "openai-codex", id: payload.model, codexFastBaseId: "gpt-6-luna" };
+    const routed = routeFastPayload(payload, model);
     expect(routed).toEqual({ ...payload, model: "gpt-6-luna", service_tier: "priority" });
     expect(payload.model).toBe("gpt-6-luna-fast");
-    expect(routeFastPayload({ model: "gpt-6-luna-fast" }, routed)).toBe(routed);
-    expect(routeFastPayload({ model: "gpt-6-luna" })).toBeUndefined();
+    expect(routeFastPayload({ model: "gpt-6-luna-fast" }, model, routed)).toBe(routed);
+    expect(routeFastPayload({ model: "gpt-6-luna" }, model)).toBeUndefined();
   });
   test("checks conversation retention separately from Pi system-message relocation", () => {
     const manager = SessionManager.inMemory("/tmp/prefix-retention-unit");

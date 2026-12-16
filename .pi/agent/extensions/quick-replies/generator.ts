@@ -389,7 +389,7 @@ export function createQuickReplyGenerator(
     if (configuredModel === undefined) return [];
     const model = ctx.modelRegistry.find(configuredModel.provider, configuredModel.id);
     if (model === undefined) return [];
-    const fastRequest = resolveFastModelRequest(model.id);
+    const fastRequest = resolveFastModelRequest(model);
     const requestModel = fastRequest === undefined ? model : { ...model, id: fastRequest.modelId };
     const usesStructuredOutput = requestModel.api === "openai-codex-responses";
     const prompt = buildQuickReplyPrompt(prepared);

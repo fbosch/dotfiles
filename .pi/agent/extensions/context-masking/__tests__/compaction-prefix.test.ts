@@ -8,7 +8,7 @@ import { sessionWith } from "./fixtures";
 type Preparation = SessionBeforeCompactEvent["preparation"];
 const cap = "Summarization failed: generation hit the token cap and the summary is incomplete";
 
-function fixture(count: number) {
+function fixture(count: number, reason: SessionBeforeCompactEvent["reason"] = "threshold") {
   const { manager, resultIds } = sessionWith(Array.from({ length: count }, () => ({ resultChars: 24 })));
   manager.appendContextEdit(resultIds[0]!, { content: [{ type: "text", text: "edited evidence" }] });
   const messages = manager.buildSessionProjection().messages;
@@ -16,7 +16,7 @@ function fixture(count: number) {
   const branch = manager.getBranch();
   const controller = new AbortController();
   const event = {
-    type: "session_before_compact", reason: "threshold", willRetry: false,
+    type: "session_before_compact", reason, willRetry: reason === "overflow",
     signal: controller.signal, branchEntries: branch,
     preparation: { firstKeptEntryId: kept, messagesToSummarize: messages.slice(0, 3),
       turnPrefixMessages: messages.slice(3), isSplitTurn: true, previousSummary: "Earlier decisions",
@@ -63,6 +63,26 @@ test("an oversized projected span compacts only an edited prefix and keeps the e
   if (!checkpoint) throw Error("Missing checkpoint");
   manager.appendCompaction(checkpoint.summary, checkpoint.firstKeptEntryId, checkpoint.tokensBefore);
   expect(manager.buildSessionProjection().messages.slice(1)).toEqual(before.slice(cut));
+});
+
+test("overflow recovery keeps Pi's full cut for the single retry", async () => {
+  const { run, event } = fixture(150, "overflow");
+  const result = await run(prep => {
+    expect(prep.messagesToSummarize).toEqual(event.preparation.messagesToSummarize);
+    expect(prep.turnPrefixMessages).toEqual(event.preparation.turnPrefixMessages);
+  });
+  expect(result?.compaction?.firstKeptEntryId).toBe(event.preparation.firstKeptEntryId);
+});
+
+test("overflow recovery cancels rather than saving a shorter checkpoint after a summary cap", async () => {
+  const { run } = fixture(150, "overflow");
+  let calls = 0;
+  const result = await run(() => {
+    calls++;
+    throw Error(cap);
+  });
+  expect(calls).toBe(1);
+  expect(result).toEqual({ cancel: true });
 });
 
 test("a capped native summary gets one shorter attempt, never the partial output", async () => {

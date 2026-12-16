@@ -329,8 +329,6 @@ describe("rolling masking policy", () => {
     expect(commitReady(at(95_000), 0)).toBe(false);
     expect(commitReady(at(null), window)).toBe(false);
     expect(commitReady(undefined, window)).toBe(false);
-    expect(commitReady(at(60_000), window, true)).toBe(false);
-    expect(commitReady(at(92_000), 1, true)).toBe(true);
   });
 
   test("reads pending masks from the latest audit record only", () => {

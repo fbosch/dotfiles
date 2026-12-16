@@ -45,7 +45,7 @@ function catalog(
       },
     ]),
   );
-  const fallowDefinition = section("    FallowServer = {", "\n    LSP_SERVERS = [");
+  const fallowDefinition = section("    FallowServer = {", "\n  }\n});");
   return runInNewContext(`(() => { let FallowServer; ${fallowDefinition} return ${code}; })()`, {
     ...servers,
     path61: path,

@@ -25,6 +25,8 @@ function prefixFileOps(messages: Message[]): Preparation["fileOps"] {
 }
 
 export function smallerPrefix(event: SessionBeforeCompactEvent, afterTokenCap = false): Preparation | undefined {
+  // Pi retries overflow only once. A smaller cut can leave the retry over budget.
+  if (event.reason === "overflow") return undefined;
   const { preparation, branchEntries } = event;
   const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
   const limit = afterTokenCap ? Math.min(PREFIX_MESSAGES, Math.floor(messages.length / 2)) : PREFIX_MESSAGES;
