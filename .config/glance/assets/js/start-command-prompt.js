@@ -4,7 +4,7 @@
   const INDEX_MEMORY_TTL_MS = 60 * 1000;
   const FAVICON_CACHE_KEY = "glance.start.favicon.sources.v1";
   const FAVICON_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-  const FALLBACK_SEARCH_URL = "https://kagi.com/search?q={QUERY}";
+  const FALLBACK_SEARCH_URL = "https://duckduckgo.com/?q={QUERY}";
   const MAX_SUGGESTIONS = 8;
   const SUGGESTION_DEBOUNCE_MS = 50;
   const AUTO_SELECT_MIN_QUERY = 3;

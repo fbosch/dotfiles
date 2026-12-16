@@ -12,7 +12,7 @@
     - size: full
       widgets:
         - type: search
-          search-engine: kagi
+          search-engine: duckduckgo
           hide-header: true
           autofocus: false
         - $include: ../widgets/shared-todo.yml

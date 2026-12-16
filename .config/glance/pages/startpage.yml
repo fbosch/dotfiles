@@ -16,7 +16,7 @@
           autofocus: true
           hide-header: true
           placeholder: " "
-          search-engine: kagi
+          search-engine: duckduckgo
           css-class: start-search
 
         - $include: ../widgets/start-command-prompt.yml
