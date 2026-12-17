@@ -166,10 +166,10 @@
   },
   "packages": [
     "npm:pi-hashline-edit-pro@7.2.1",
-    "npm:pi-codex-goal@0.7.23",
+    "npm:pi-codex-goal@0.7.24",
     "npm:pi-context-view@0.10.0",
     "npm:@ff-labs/pi-fff@0.12.1",
-    "npm:pi-web-access@0.48.0",
+    "npm:pi-web-access@0.49.0",
     "npm:pi-lens@4.6.2",
     "npm:pi-compaction-model@0.1.0",
     "npm:pi-codemode-compact@0.5.2",
@@ -246,6 +246,8 @@
     "{\"source\":\"npm:pi-context-view@0.10.0\",\"scope\":\"user\"}": "0.10.0",
     "{\"source\":\"npm:pi-lens@4.6.1\",\"scope\":\"user\"}": "4.6.1",
     "{\"source\":\"npm:pi-codex-goal@0.7.23\",\"scope\":\"user\"}": "0.7.23",
-    "{\"source\":\"npm:pi-lens@4.6.2\",\"scope\":\"user\"}": "4.6.2"
+    "{\"source\":\"npm:pi-lens@4.6.2\",\"scope\":\"user\"}": "4.6.2",
+    "{\"source\":\"npm:pi-codex-goal@0.7.24\",\"scope\":\"user\"}": "0.7.24",
+    "{\"source\":\"npm:pi-web-access@0.49.0\",\"scope\":\"user\"}": "0.49.0"
   }
 }
