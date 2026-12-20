@@ -66,7 +66,7 @@ local function run_daemon(options)
 	package.loaded["lib.json"] = {
 		array = function(value)
 			if value == "plugins" then
-				return options.plugins or {}
+				return options.plugin_snapshots and table.remove(options.plugin_snapshots, 1) or options.plugins or {}
 			end
 			return {}
 		end,
@@ -367,6 +367,26 @@ describe("picture-in-picture daemon adapter", function()
 		assert.equal(1, result.client_queries)
 		assert.same({}, result.select_timeouts)
 		assert.same({ "drag-start 0x1", "quit" }, result.control_messages)
+	end)
+
+	it("resumes drag polling after the plugin disappears on reload", function()
+		local result = run_daemon({
+			selected = { "event", "control", "control" },
+			event_lines = { "configreloaded>>" },
+			plugin_snapshots = { { { name = "window-interaction-hooks" } }, {} },
+			control_messages = { "drag-start 0x1", "quit" },
+		})
+		assert.equal(0.1, result.select_timeouts[1])
+	end)
+
+	it("stops drag polling after the plugin loads on reload", function()
+		local result = run_daemon({
+			selected = { "event", "control", "control" },
+			event_lines = { "configreloaded>>" },
+			plugin_snapshots = { {}, { { name = "window-interaction-hooks" } } },
+			control_messages = { "drag-start 0x1", "quit" },
+		})
+		assert.same({}, result.select_timeouts)
 	end)
 
 	it("retains drag polling when the interaction plugin is unavailable", function()

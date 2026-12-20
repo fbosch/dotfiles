@@ -12,21 +12,8 @@ if not plugin_path or plugin_path == "" then
 	plugin_file:close()
 end
 
-local function is_loaded()
-	for _, plugin in ipairs(hl.get_loaded_plugins()) do
-		if plugin.name == "anr-tag-ignore" then
-			return true
-		end
-	end
-
-	return false
-end
-
 local ok, err = pcall(function()
-	hl.plugin.load(plugin_path)
-
-	if not is_loaded() then
-		-- Plugin loading schedules a reload; this parse still uses the old config schema.
+	if not require("plugins.loader").load("anr-tag-ignore", plugin_path) then
 		return
 	end
 

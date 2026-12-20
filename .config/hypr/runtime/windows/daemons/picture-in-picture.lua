@@ -327,6 +327,7 @@ local function compositor_event(line, now)
 		return
 	end
 	if name == "configreloaded" then
+		native_updates_ready = native_interaction_updates_available()
 		local _, geometry_changed = refresh_monitors({ force = true })
 		refresh_bars(state.waybar_visible)
 		place(

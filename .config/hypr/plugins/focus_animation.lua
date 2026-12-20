@@ -8,15 +8,7 @@ if not plugin_path or plugin_path == "" then
 	return M
 end
 
-local function is_loaded()
-	for _, plugin in ipairs(hl.get_loaded_plugins()) do
-		if plugin.name == "focus-animation" then
-			return true
-		end
-	end
-
-	return false
-end
+local loader = require("plugins.loader")
 
 local focus_animation_config = {
 	leaf = "windowsFocus",
@@ -27,7 +19,7 @@ local focus_animation_config = {
 }
 
 function M.configure()
-	if not is_loaded() then
+	if not loader.is_loaded("focus-animation") then
 		return false
 	end
 

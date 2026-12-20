@@ -5,6 +5,11 @@ if test "$TERM_PROGRAM" = herdr; and not set -q PI_IMAGE_PROTOCOL
     set -gx PI_IMAGE_PROTOCOL kitty
 end
 
+# Herdr's OSC 7501 status handling prevents Pi's integration from saving the resume reference (herdrdev/herdr#6424).
+if test "$HERDR_ENV" = 1; and not set -q PI_PROGRAM_STATUS
+    set -gx PI_PROGRAM_STATUS 0
+end
+
 function hyprstart
     # Launch Hyprland with UWSM for proper systemd integration and watchdog notifications
     # The -F flag (finalize) enables watchdog support, preventing TXT_KEY_NOTIF_NO_WATCHDOG warnings

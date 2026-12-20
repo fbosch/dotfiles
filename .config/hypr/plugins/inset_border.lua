@@ -1,11 +1,12 @@
 -- Keep config reloads working when the compositor lacks NixOS session variables.
-local plugin_path = os.getenv("HYPR_INSET_BORDER_PLUGIN") or "/run/current-system/sw/lib/libinset-border.so"
-
-if not plugin_path then
-	return
+local plugin_path = os.getenv("HYPR_INSET_BORDER_PLUGIN")
+if not plugin_path or plugin_path == "" then
+	plugin_path = "/run/current-system/sw/lib/libinset-border.so"
 end
 
-hl.plugin.load(plugin_path)
+if not require("plugins.loader").load("inset-border", plugin_path) then
+	return
+end
 
 ---@type InsetBorderConfig
 local inset_border_config = {

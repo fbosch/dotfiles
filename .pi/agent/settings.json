@@ -166,11 +166,11 @@
   },
   "packages": [
     "npm:pi-hashline-edit-pro@7.2.1",
-    "npm:pi-codex-goal@0.7.24",
+    "npm:pi-codex-goal@0.7.25",
     "npm:pi-context-view@0.10.0",
     "npm:@ff-labs/pi-fff@0.12.1",
     "npm:pi-web-access@0.49.0",
-    "npm:pi-lens@4.6.2",
+    "npm:pi-lens@4.7.0",
     "npm:pi-compaction-model@0.1.0",
     "npm:pi-codemode-compact@0.5.2",
     "npm:pi-claude-bridge@0.13.3"

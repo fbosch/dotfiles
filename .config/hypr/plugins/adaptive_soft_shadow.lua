@@ -1,23 +1,10 @@
 local plugin_path = os.getenv("HYPR_ADAPTIVE_SOFT_SHADOW_PLUGIN")
 
-if not plugin_path then
+if not plugin_path or plugin_path == "" then
 	return
 end
 
-local function is_loaded()
-	for _, plugin in ipairs(hl.get_loaded_plugins()) do
-		if plugin.name == "adaptive-soft-shadow" then
-			return true
-		end
-	end
-
-	return false
-end
-
-hl.plugin.load(plugin_path)
-
-if not is_loaded() then
-	-- Plugin loading schedules a reload; this parse still uses the old config schema.
+if not require("plugins.loader").load("adaptive-soft-shadow", plugin_path) then
 	return
 end
 

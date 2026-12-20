@@ -83,6 +83,9 @@ describe("window interaction hooks adapter", function()
 		end
 
 		_G.hl = {
+			get_loaded_plugins = function()
+				return { { name = "window-interaction-hooks" } }
+			end,
 			dispatch = function(command_value)
 				table.insert(dispatches, command_value)
 			end,
@@ -152,6 +155,28 @@ describe("window interaction hooks adapter", function()
 		assert.is_nil(handlers["window_interaction_hooks.finished"])
 		assert.is_function(handlers["window_interaction_hooks.dropped"])
 		assert.is_function(handlers["hyprland.start"])
+	end)
+
+	it("waits for registration before probing the API or installing handlers", function()
+		hl.get_loaded_plugins = function()
+			return {}
+		end
+		local adapter = require("plugins.window_interaction_hooks")
+		assert.is_false(adapter.enabled)
+		assert.is_nil(adapter.error)
+		assert.equal(0, rebind_calls)
+		assert.same({}, handlers)
+		assert.same({}, dispatches)
+	end)
+
+	it("keeps target handles and Socket2 updates when event registration fails", function()
+		hl.plugin.window_interaction_hooks.rebind = function()
+			return false
+		end
+		local adapter = require("plugins.window_interaction_hooks")
+		assert.equal(captured_window, adapter.capture_at_cursor():resolve())
+		assert.is_nil(handlers["window_interaction_hooks.dropped"])
+		assert.matches("interaction%-updates%-ready", dispatches[1])
 	end)
 
 	it("forwards the native target, destination workspace, and release point", function()

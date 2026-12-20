@@ -60,36 +60,39 @@ if not plugin_path or plugin_path == "" then
 	return M
 end
 
-local updates_supported = false
-local ok, err = pcall(function()
-	hl.plugin.load(plugin_path)
-	pcall(function()
-		hl.plugin.window_interaction_hooks.rebind()
-	end)
-	local supports_ok, supported = pcall(function()
-		return hl.plugin.window_interaction_hooks.supports_updates()
-	end)
-	updates_supported = supports_ok and supported == true
+local function supports(probe)
+	if type(probe) ~= "function" then
+		return false
+	end
+	local ok, supported = pcall(probe)
+	return ok and supported == true
+end
 
-	local api = native_api()
-	local target_api_available = api
-		and type(api.supports_target_handles) == "function"
+local ok, err = pcall(function()
+	if not require("plugins.loader").load("window-interaction-hooks", plugin_path) then
+		return
+	end
+
+	local api = assert(native_api(), "native API is unavailable")
+	local updates_supported = supports(api.supports_updates)
+	M.enabled = supports(api.supports_target_handles)
 		and type(api.capture_at_cursor) == "function"
 		and type(api.capture_window) == "function"
 		and type(api.resolve_target) == "function"
-	local supports_targets_ok, supported_targets = false, false
-	if target_api_available then
-		supports_targets_ok, supported_targets = pcall(api.supports_target_handles)
-	end
-	M.enabled = target_api_available == true and supports_targets_ok == true and supported_targets == true
 	if not M.enabled then
 		M.error = "window-interaction-hooks lacks native target-handle API; pointer interactions disabled"
 		io.stderr:write(M.error, "\n")
 	end
 
-	hl.on("window_interaction_hooks.dropped", function(window, workspace, x, y)
-		require("lib.window.custom_layout").request_drop(window, workspace, x, y)
-	end)
+	-- Rebinding only affects Lua events. Target handles and Socket2 updates are independent.
+	local rebound, result = pcall(api.rebind)
+	if rebound and result == true then
+		hl.on("window_interaction_hooks.dropped", function(window, workspace, x, y)
+			require("lib.window.custom_layout").request_drop(window, workspace, x, y)
+		end)
+	else
+		io.stderr:write("window-interaction-hooks: event rebind failed; tiled drops disabled: ", tostring(result), "\n")
+	end
 
 	local function announce_ready()
 		if updates_supported then

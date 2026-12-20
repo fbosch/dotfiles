@@ -237,6 +237,20 @@ in
         printf '%s\n' "$fish_output" >&2
         exit 1
       fi
+      check_pi_status() {
+        env -u HERDR_ENV -u PI_PROGRAM_STATUS -u SSH_TTY -u SSH_CONNECTION -u DISPLAY -u WAYLAND_DISPLAY \
+          "$@" fish --no-config -c '
+            source .config/fish/config.fish; or exit 1
+            if set -q PI_PROGRAM_STATUS
+                command printenv PI_PROGRAM_STATUS
+            else
+                echo unset
+            end
+          '
+      }
+      test "$(check_pi_status)" = unset
+      test "$(check_pi_status HERDR_ENV=1)" = 0
+      test "$(check_pi_status HERDR_ENV=1 PI_PROGRAM_STATUS=1)" = 1
     '';
 
     "test:git-pull-system-repos".exec = ''

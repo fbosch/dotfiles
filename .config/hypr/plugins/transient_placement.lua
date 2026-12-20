@@ -11,18 +11,12 @@ local M = {}
 ---@return boolean, string?
 function M.configure(rules)
 	local ok, result, config_error = pcall(function()
-		local plugin_path = assert(os.getenv("HYPR_TRANSIENT_PLACEMENT_PLUGIN"), "plugin path is unavailable")
-		assert(plugin_path ~= "", "plugin path is unavailable")
-		hl.plugin.load(plugin_path)
-		for _, plugin in ipairs(hl.get_loaded_plugins()) do
-			if plugin.name == "transient-placement" then
-				local configured, err = hl.plugin.transient_placement.configure(rules)
-				assert(configured, "configure: " .. tostring(err))
-				return true
-			end
+		if not require("plugins.loader").load("transient-placement", os.getenv("HYPR_TRANSIENT_PLACEMENT_PLUGIN")) then
+			return false, "deferred"
 		end
-		-- Initial loading schedules another config parse; that parse applies the policy.
-		return false, "deferred"
+		local configured, err = hl.plugin.transient_placement.configure(rules)
+		assert(configured, "configure: " .. tostring(err))
+		return true
 	end)
 
 	if not ok then
