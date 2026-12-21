@@ -595,53 +595,66 @@ in
       done
     '';
 
-    "test:all" = {
+    "test:portable" = {
       exec = "true";
       after = [
         "test:shellcheck"
         "test:caliper-skill-eval"
-        "test:skill-suggestions-eval"
         "test:stow"
         "test:fish"
         "test:git-pull-system-repos"
         "test:fish-pi-workflows"
         "test:fish-dependency-isolation"
-        "test:fish-codex-reset"
-        "test:fish-workday-start"
-        "test:fish-ssh-agent"
         "test:fish-starship-cache"
         "test:herdr-neovim-sessions"
         "test:lua-quality"
-        "test:pi-extensions"
-        "test:pi-diff-rendering"
-        "test:pi-context-baseline"
         "test:pi-context-masking-cadence"
-        "test:pi-mcp"
         "test:nvim-dekit-terminal"
         "test:nvim-diffnav-terminal"
         "test:nvim-direnv-loader"
-        "test:nvim-pi-direnv-launch"
         "test:nvim-pi-launcher"
         "test:nvim-pi-cutover"
         "test:nvim-pi-prompt"
         "test:nvim-pi-session-restore"
         "test:nvim-session-selection"
-        "test:nvim-pi-production-restore"
-        "test:nvim-pack-lazy-startup"
         "test:nvim-statusline-git-cache"
         "test:nvim-pack-loader"
         "test:nvim-pack-inventory"
         "test:vicinae"
-        "test:runtime-shell"
-        "test:ags-gjs"
         "test:lua"
         "test:hypr-runtime"
+      ];
+    };
+
+    "test:all" = {
+      exec = "true";
+      after = [
+        "test:portable"
+        "test:skill-suggestions-eval"
+        "test:fish-codex-reset"
+        "test:fish-workday-start"
+        "test:fish-ssh-agent"
+        "test:pi-extensions"
+        "test:pi-diff-rendering"
+        "test:pi-context-baseline"
+        "test:pi-mcp"
+        "test:nvim-pi-direnv-launch"
+        "test:nvim-pi-production-restore"
+        "test:nvim-pack-lazy-startup"
+        "test:runtime-shell"
+        "test:ags-gjs"
       ];
     };
   };
 
   enterTest = ''
     set -euo pipefail
+
+    testSuite="''${DOTFILES_TEST_SUITE-all}"
+    case "$testSuite" in
+      all|portable) ;;
+      *) printf 'Unknown DOTFILES_TEST_SUITE: %s\n' "$testSuite" >&2; exit 2 ;;
+    esac
 
     if ! command -v pi >/dev/null; then
       piRuntime="$(mktemp -d)"
@@ -656,6 +669,6 @@ in
 
     bun install --frozen-lockfile --cwd .pi/agent
     bun run --cwd .pi/agent sdk:sync
-    devenv tasks run test:all
+    devenv tasks run "test:$testSuite"
   '';
 }

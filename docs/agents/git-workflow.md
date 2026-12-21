@@ -1,5 +1,15 @@
 # Git Workflow and Validation
 
+## Test suites
+
+GitHub Actions runs `DOTFILES_TEST_SUITE=portable devenv test` on a clean
+Ubuntu runner. It covers the shell, Stow, headless Neovim, Hyprland Lua,
+Vicinae, and Pi checks listed under `test:portable` in [`devenv.nix`](../../devenv.nix).
+
+Run `devenv test` on a provisioned workstation for the full suite. It also runs
+checks that need workstation dependencies or have not yet been made portable,
+including AGS, Neovim with installed plugins, and Pi runtime integration.
+
 ## Validation Checklist
 
 Before committing config changes:

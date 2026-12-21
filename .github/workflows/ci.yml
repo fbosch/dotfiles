@@ -16,5 +16,7 @@ jobs:
         uses: cachix/install-nix-action@v31
       - name: Install devenv
         run: nix profile add nixpkgs#devenv
-      - name: Test
+      - name: Run portable tests
+        env:
+          DOTFILES_TEST_SUITE: portable
         run: devenv test
