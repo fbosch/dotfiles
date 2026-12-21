@@ -102,7 +102,7 @@
       "src": "https://github.com/tzachar/local-highlight.nvim.git"
     },
     "lspsaga.nvim": {
-      "rev": "509a0f9ff1f9f976cdab2744393af4a265dca7d5",
+      "rev": "c7bd0de9c3eae7dbf4951ae0fecd8d763c98bad1",
       "src": "https://github.com/nvimdev/lspsaga.nvim.git"
     },
     "lualine.nvim": {
@@ -135,7 +135,7 @@
       "src": "https://github.com/nacro90/numb.nvim.git"
     },
     "nvim-autopairs": {
-      "rev": "3172f40c16563db871a58f20d205c710ad782311",
+      "rev": "f44225babc62e66ab77e4a9ab3af5223cbe518e4",
       "src": "https://github.com/windwp/nvim-autopairs.git"
     },
     "nvim-coverage": {
@@ -147,11 +147,11 @@
       "src": "https://github.com/gennaro-tedesco/nvim-jqx.git"
     },
     "nvim-lsp-file-operations": {
-      "rev": "ee6f40092c08d1e8234225a192938fb153818aa8",
+      "rev": "ccda0122157b7c7e7ee71e607d83919842a5f58e",
       "src": "https://github.com/antosha417/nvim-lsp-file-operations.git"
     },
     "nvim-lspconfig": {
-      "rev": "6658acf2ccc5234cc779207df69e0c82abb6b5f4",
+      "rev": "69e09c3172550c5c345ebdde6e57e9967733c0d9",
       "src": "https://github.com/neovim/nvim-lspconfig.git"
     },
     "nvim-nio": {
@@ -188,7 +188,7 @@
       "src": "https://github.com/nvim-tree/nvim-tree.lua.git"
     },
     "nvim-treesitter": {
-      "rev": "194492ac65136f5ad94e1815624cc8c2c59851c1",
+      "rev": "76b73e307f1f1f207780457cbdf94107dabbd01a",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter.git"
     },
     "nvim-ts-autotag": {
@@ -208,7 +208,7 @@
       "src": "https://github.com/nvim-lua/plenary.nvim.git"
     },
     "smart-splits.nvim": {
-      "rev": "6bca1b7ce2760d43e1cb0dc1d546184b4b67d373",
+      "rev": "3dac2b045fa6c7decd9ce0403df58eeb99397be0",
       "src": "https://github.com/mrjones2014/smart-splits.nvim.git"
     },
     "snacks.nvim": {
