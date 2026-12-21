@@ -641,6 +641,20 @@ in
   };
 
   enterTest = ''
+    set -euo pipefail
+
+    if ! command -v pi >/dev/null; then
+      piRuntime="$(mktemp -d)"
+      trap 'rm -rf -- "$piRuntime"' EXIT
+      npm install --prefix "$piRuntime" --no-save --no-package-lock \
+        @earendil-works/pi-coding-agent@1.10.0
+      # Keep the SDK packages together, but expose Pi outside node_modules/.bin.
+      mkdir -p "$piRuntime/bin"
+      ln -s ../node_modules/.bin/pi "$piRuntime/bin/pi"
+      export PATH="$piRuntime/bin:$PATH"
+    fi
+
+    bun install --frozen-lockfile --cwd .pi/agent
     bun run --cwd .pi/agent sdk:sync
     devenv tasks run test:all
   '';
