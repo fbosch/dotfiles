@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import { classificationDue } from "../extensions/context-masking/masking-retention";
+import { DEFAULT_SETTINGS } from "../extensions/context-masking/policy";
+import { classificationDue, estimatedUtf8Tokens, ROLLING_LIMITS } from "../extensions/context-masking/masking-retention";
 
 export const CADENCE_ARMS = ["ten-turn", "token-budget", "pressure"] as const;
 export type CadenceArm = typeof CADENCE_ARMS[number];
 export const CADENCE_SETTINGS = {
-  turns: 30, intervalTurns: 10, protectRecentTurns: 10, tokenBatch: 4_000,
-  minResultChars: 800, historyBytes: 12_000, maxRequestBytes: 24_000,
-  minBatchSavedTokens: 100, probeTurns: [20, 25, 30] as readonly number[],
+  turns: 30, intervalTurns: 10, protectRecentTurns: DEFAULT_SETTINGS.protectRecentTurns, tokenBatch: ROLLING_LIMITS.triggerTokens,
+  minResultChars: DEFAULT_SETTINGS.minResultChars, historyBytes: ROLLING_LIMITS.historyBytes,
+  maxRequestBytes: ROLLING_LIMITS.requestBytes, maxRequests: ROLLING_LIMITS.maxRequests,
+  minBatchSavedTokens: ROLLING_LIMITS.minSavedTokens, probeTurns: [20, 25, 30] as readonly number[],
   // The pressure arm needs a window; this scale puts the fixtures' final contexts at 33–72% of it.
-  contextWindow: 30_000, growthSamples: 8,
+  contextWindow: 30_000, growthSamples: ROLLING_LIMITS.growthSamples,
 };
 /** Context the pressure arm sees at a turn boundary: Pi's estimate and recent growth per turn. */
 export interface ContextPressure { contextTokens: number; growthPerTurn: number | undefined; heldSavedTokens?: number }
@@ -35,23 +37,9 @@ export interface CadenceFixture {
   probes: Record<number, ProbeFact[]>;
 }
 export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-export const textTokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
-export function argumentKey(observation: Observation): string {
-  return JSON.stringify([observation.tool, Object.entries(observation.args).sort(([a], [b]) => a.localeCompare(b))]);
-}
-export function eligibleObservations(
-  observations: readonly Observation[], turn: number, assessed: ReadonlySet<string>,
-): Observation[] {
-  return observations.filter(observation => {
-    if (assessed.has(observation.id) || observation.turn > turn - CADENCE_SETTINGS.protectRecentTurns ||
-      observation.text.length < CADENCE_SETTINGS.minResultChars || observation.pinned) return false;
-    return !observation.isError || observations.some(later =>
-      later.turn > observation.turn && later.turn <= turn && !later.isError &&
-      argumentKey(later) === argumentKey(observation));
-  });
-}
+export const textTokens = estimatedUtf8Tokens;
 export function shouldAssess(
-  arm: CadenceArm, turn: number, candidates: readonly Observation[], pressure?: ContextPressure,
+  arm: CadenceArm, turn: number, candidates: readonly { text: string }[], pressure?: ContextPressure,
 ): boolean {
   if (!candidates.length) return false;
   const backlog = candidates.reduce((total, candidate) => total + textTokens(candidate.text), 0);
@@ -62,31 +50,6 @@ export function shouldAssess(
   return classificationDue(
     { tokens: pressure.contextTokens, contextWindow: CADENCE_SETTINGS.contextWindow }, backlog, pressure.growthPerTurn, pressure.heldSavedTokens,
   );
-}
-export type HistorySnapshot = {
-  goal: string;
-  latestUserDirection: string;
-  recentTurns: Array<{ number: number; direction?: string; tool: string; args: Record<string, string>; text: string; isError: boolean }>;
-  omittedRecentTurns: number;
-  compaction: "disabled in every arm";
-};
-export function historySnapshot(fixture: CadenceFixture, turn: number): HistorySnapshot {
-  const seen = fixture.turns.filter(item => item.number <= turn);
-  const recent = seen.slice(-CADENCE_SETTINGS.protectRecentTurns);
-  const selected: HistorySnapshot["recentTurns"] = [];
-  let bytes = 0;
-  for (const item of [...recent].reverse()) {
-    const row = { number: item.number, ...(item.direction ? { direction: item.direction } : {}),
-      tool: item.observation.tool, args: item.observation.args, text: item.observation.text, isError: item.observation.isError };
-    const size = Buffer.byteLength(JSON.stringify(row));
-    if (bytes + size > CADENCE_SETTINGS.historyBytes) break;
-    selected.unshift(row); bytes += size;
-  }
-  return {
-    goal: fixture.goal,
-    latestUserDirection: [...seen].reverse().find(item => item.direction)?.direction ?? fixture.goal,
-    recentTurns: selected, omittedRecentTurns: recent.length - selected.length, compaction: "disabled in every arm",
-  };
 }
 export function makeFixture(seedIndex: number): CadenceFixture {
   if (!Number.isInteger(seedIndex) || seedIndex < 0 || seedIndex > 2) throw Error("Seed index must be 0, 1, or 2");

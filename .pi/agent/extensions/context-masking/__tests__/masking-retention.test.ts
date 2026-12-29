@@ -9,7 +9,7 @@ import {
   commitReady,
   digestText,
   estimatedUtf8Tokens,
-  packRollingRequests,
+  planRollingJudgment,
   readPendingMasks,
   recentGrowthPerTurn,
   readRollingAssessments,
@@ -243,13 +243,7 @@ describe("rolling masking policy", () => {
   });
 
   test("keeps full candidates intact when request packets exceed byte or count limits", () => {
-    const context = {
-      checkpointState: "",
-      originalGoal: "goal",
-      latestUserDirection: "continue",
-      recentHistory: [],
-      omittedRecentMessages: 0,
-    };
+    const projection = session().projection();
     const candidates: RollingCandidate[] = Array.from({ length: 5 }, (_, index) => {
       const text = "x".repeat(18_000);
       return {
@@ -262,7 +256,7 @@ describe("rolling masking policy", () => {
         superseded: false,
       };
     });
-    const packed = packRollingRequests(context, candidates);
+    const packed = planRollingJudgment(projection, candidates);
     expect(packed.batches).toHaveLength(ROLLING_LIMITS.maxRequests);
     expect(packed.batches.every((batch) => batch.bytes <= ROLLING_LIMITS.requestBytes)).toBe(true);
     expect(packed.deferred).toHaveLength(1);
@@ -278,10 +272,13 @@ describe("rolling masking policy", () => {
       turnsSince: 0,
       superseded: false,
     };
-    const rejected = packRollingRequests(context, [tooLarge]);
-    expect(rejected.batches).toEqual([]);
-    expect(rejected.deferred).toEqual([]);
-    expect(rejected.oversized[0]?.text).toBe(oversizedText);
+    const old = { ...tooLarge, sourceId: "old", turnsSince: ROLLING_LIMITS.oversizedMaskAfterTurns };
+    const superseded = { ...old, sourceId: "replaced", superseded: true };
+    const rules = planRollingJudgment(projection, [tooLarge, old, superseded]);
+    expect(rules.batches).toEqual([]);
+    expect(rules.deferred).toEqual([tooLarge]);
+    expect(rules.oversizedOld).toEqual([old]);
+    expect(rules.superseded).toEqual([superseded]);
   });
 
   test("accepts only complete finite bool verdicts and preserves assessments only in branch records", () => {

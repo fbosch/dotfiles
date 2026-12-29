@@ -26,13 +26,12 @@ import { classifierFailure } from "./compaction-diagnostics";
 import {
   assessmentKey,
   awaitWithAbort,
-  buildRollingContext,
   classificationDue,
   collectRollingCandidates,
   commitReady,
   digestText,
   estimatedUtf8Tokens,
-  packRollingRequests,
+  planRollingJudgment,
   readPendingMasks,
   recentGrowthPerTurn,
   readRollingAssessments,
@@ -131,16 +130,8 @@ async function rollingBoundary(
   const signals = [lifecycleSignal, timeout];
   if (ctx.signal) signals.push(ctx.signal);
   const signal = AbortSignal.any(signals);
-  const context = buildRollingContext(projection);
-  // Rule-based masks need no classifier: superseded results, and old results too large to assess.
-  const superseded = classifiable.filter((candidate) => candidate.superseded);
-  const packed = packRollingRequests(context, classifiable.filter((candidate) => !candidate.superseded));
-  const oversizedOld = packed.oversized.filter((candidate) =>
-    candidate.turnsSince >= ROLLING_LIMITS.oversizedMaskAfterTurns
-  );
-  const deferredIds = new Set([...packed.deferred, ...packed.oversized]
-    .filter((candidate) => !oversizedOld.includes(candidate))
-    .map((candidate) => candidate.sourceId));
+  const { batches, superseded, oversizedOld, deferred } = planRollingJudgment(projection, classifiable);
+  const deferredIds = new Set(deferred.map(candidate => candidate.sourceId));
   const failedAttempts: RollingCandidate[] = [];
   const classifierFailures: ReturnType<typeof classifierFailure>[] = [];
   let classifierDecisionCount = 0;
@@ -157,7 +148,7 @@ async function rollingBoundary(
     const injected = dependencies.classify;
     classify = (request, requestSignal) => injected(ctx, request, requestSignal);
   } else {
-    const model = packed.batches.length
+    const model = batches.length
       ? ctx.modelRegistry.getModelOfType("classifier", CLASSIFIER_DEFAULTS.provider, CLASSIFIER_DEFAULTS.model)
       : undefined;
     classify = model
@@ -167,12 +158,12 @@ async function rollingBoundary(
   }
 
   if (!classify) {
-    for (const batch of packed.batches)
+    for (const batch of batches)
       for (const candidate of batch.candidates) deferredIds.add(candidate.sourceId);
   } else {
     const endTurn = beginClassifierTurn(ctx.modelRegistry.classify, signal);
     try {
-      for (const batch of packed.batches) {
+      for (const batch of batches) {
         if (!isFresh(signal)) return undefined;
         requestCount++;
         const recordFailure = (reason: Parameters<typeof classifierFailure>[0], error?: unknown) => {

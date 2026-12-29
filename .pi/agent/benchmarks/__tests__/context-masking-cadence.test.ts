@@ -4,13 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import {
-  CADENCE_SETTINGS, argumentKey, eligibleObservations, hash, historySnapshot,
+  CADENCE_SETTINGS, hash,
   makeFixture, scoreProbe, shouldAssess,
 } from "../context-masking-cadence-policy";
 import {
-  CADENCE_PROVIDER_OPTIONS, cacheSessionId, classificationInput, packAssessments, retrieveOriginal, runCadenceComparison,
-  runCadenceRow, summarizeCadence, validateDecisions, type CadenceAdapters,
+  CADENCE_PROVIDER_OPTIONS, cacheSessionId, retrieveOriginal, runCadenceComparison,
+  runCadenceRow, summarizeCadence, type CadenceAdapters,
 } from "../context-masking-cadence";
+
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  collectRollingCandidates, planRollingJudgment, ROLLING_LIMITS,
+} from "../../extensions/context-masking/masking-retention";
 
 const roots: string[] = [];
 async function temporary() { const root = await mkdtemp(join(tmpdir(), "cadence-test-")); roots.push(root); return root; }
@@ -25,10 +30,8 @@ const answer: CadenceAdapters["answer"] = async () => ({ role: "assistant", api:
 
 describe("matched rolling-mask schedules", () => {
   test("ten-turn and token triggers share eligibility but fire at different times", () => {
-    const fixture = makeFixture(1), assessed = new Set<string>();
-    expect(shouldAssess("ten-turn", 10, eligibleObservations(fixture.turns.slice(0, 10).map(t => t.observation), 10, assessed))).toBe(false);
-    const at19 = eligibleObservations(fixture.turns.slice(0, 19).map(t => t.observation), 19, assessed);
-    expect(at19.every(observation => observation.turn <= 9)).toBe(true);
+    const at19 = makeFixture(1).turns.slice(0, 9).map(t => t.observation);
+    expect(shouldAssess("ten-turn", 10, [])).toBe(false);
     expect(shouldAssess("ten-turn", 19, at19)).toBe(false);
     expect(shouldAssess("token-budget", 19, at19)).toBe(true);
     expect(shouldAssess("ten-turn", 20, at19)).toBe(true);
@@ -45,57 +48,54 @@ describe("matched rolling-mask schedules", () => {
     expect(() => shouldAssess("pressure", 19, at19)).toThrow("context estimate");
   });
 
-  test("protects pins and unresolved errors; only an exact successful retry releases failure", () => {
-    const fixture = makeFixture(0), seen = fixture.turns.slice(0, 15).map(t => t.observation);
-    const failure = seen.find(item => item.isError);
-    expect(failure).toBeDefined();
-    expect(eligibleObservations(seen, 30, new Set()).some(item => item.id === failure?.id || item.pinned)).toBe(false);
-    const retry = fixture.turns[15]?.observation;
-    if (!retry || !failure) throw Error("Fixture retry missing");
-    expect(eligibleObservations([...seen, { ...retry, args: { suite: "other" } }], 30, new Set()).some(item => item.id === failure.id)).toBe(false);
-    expect(eligibleObservations([...seen, retry], 30, new Set()).some(item => item.id === failure.id)).toBe(true);
-    expect(argumentKey({ ...retry, args: { suite: "migration", mode: "fast" } })).toBe(argumentKey({ ...retry, args: { mode: "fast", suite: "migration" } }));
-    expect(eligibleObservations(seen, 30, new Set(["observation-2"])).some(item => item.id === "observation-2")).toBe(false);
-  });
-
-  test("snapshot uses only already-observed history with complete bounded exchanges", () => {
-    const fixture = makeFixture(1), snapshot = historySnapshot(fixture, 12);
-    expect(snapshot.recentTurns.every(item => item.number <= 12)).toBe(true);
-    expect(snapshot.recentTurns.length + snapshot.omittedRecentTurns).toBe(10);
-    expect(Buffer.byteLength(JSON.stringify(snapshot.recentTurns))).toBeLessThan(CADENCE_SETTINGS.historyBytes + 100);
-    expect(JSON.stringify(snapshot)).not.toContain(fixture.probes[30]?.find(fact => fact.key === "route")?.expected);
-    expect(snapshot.latestUserDirection).toContain("migration A");
-    expect(historySnapshot(fixture, 20).latestUserDirection).toContain("routing incident B");
-  });
-
-  test("request packing preserves full candidate bodies and marks oversize candidates", () => {
-    const fixture = makeFixture(2), snapshot = historySnapshot(fixture, 30);
-    const candidates = fixture.turns.slice(0, 20).map(t => t.observation);
-    const oversized = { ...candidates[0], id: "oversized", turn: 1, tool: "read", args: { path: "huge" }, text: "x".repeat(40_000), isError: false, pinned: false };
-    const packed = packAssessments(snapshot, [...candidates, oversized]);
-    expect(packed.deferred).toEqual(["oversized"]);
-    expect(packed.groups.flat().map(candidate => candidate.id)).toEqual(candidates.map(candidate => candidate.id));
-    for (const group of packed.groups) {
-      const request = classificationInput(snapshot, group);
-      expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(CADENCE_SETTINGS.maxRequestBytes);
-      for (const candidate of group) expect(JSON.stringify(request)).toContain(JSON.stringify(candidate.text));
-    }
-    const contract = fixture.turns[2]?.observation;
-    if (!contract) throw Error("Missing contract");
-    expect(JSON.stringify(classificationInput(snapshot, [contract]))).toContain("æøå");
-  });
-
-  test("uncertain decisions retain evidence; malformed responses cannot authorize masks", async () => {
-    const observation = makeFixture(0).turns[0]?.observation;
-    if (!observation) throw Error("Missing candidate");
-    const input = classificationInput(historySnapshot(makeFixture(0), 20), [observation]);
-    const result = await classify(input, new AbortController().signal);
-    expect(validateDecisions(result, [observation]).get(observation.id)).toBe(false);
-    result.answers[observation.id] = { type: "bool", probability: 0.5 };
-    expect(validateDecisions(result, [observation]).get(observation.id)).toBe(true);
-    result.answers[observation.id] = { type: "bool", probability: Number.NaN };
-    expect(() => validateDecisions(result, [observation])).toThrow("Invalid classifier answer");
-  });
+  test.each(["ten-turn", "token-budget", "pressure"] as const)(
+    "%s sends the production packets for the first eligible projection", async arm => {
+      const fixture = makeFixture(1);
+      const requests: Parameters<CadenceAdapters["classify"]>[0][] = [];
+      const row = await runCadenceRow(await temporary(), 1, arm, {
+        answer, classify: async (input, signal) => {
+          requests.push(input);
+          return classify(input, signal);
+        },
+      });
+      const first = row.batches[0];
+      if (!first) throw Error("No replay assessment");
+      const manager = SessionManager.inMemory("/work");
+      manager.appendMessage({ role: "user", content: fixture.goal, timestamp: 0 });
+      const ids = new Map<string, string>();
+      for (const { number, observation: item, direction } of fixture.turns.slice(0, first.turn)) {
+        if (direction) manager.appendMessage({ role: "user", content: direction, timestamp: number });
+        manager.appendMessage({
+          ...await answer({ messages: [] }, new AbortController().signal), stopReason: "toolUse",
+          content: [{ type: "toolCall", id: item.id, name: item.tool, arguments: item.args }],
+        });
+        const id = manager.appendMessage({ role: "toolResult", toolCallId: item.id, toolName: item.tool,
+          content: [{ type: "text", text: item.text }], isError: item.isError, timestamp: number });
+        if (!item.pinned) ids.set(id, item.id);
+      }
+      const entries = manager.buildSessionProjection().entries;
+      const candidates = collectRollingCandidates(entries, CADENCE_SETTINGS, new Set()).flatMap(candidate => {
+        const sourceId = ids.get(candidate.sourceId);
+        return sourceId ? [{ ...candidate, sourceId }] : [];
+      });
+      const plan = planRollingJudgment(entries, candidates);
+      expect(plan.batches.length).toBeGreaterThan(0);
+      expect(requests.slice(0, plan.batches.length)).toEqual(plan.batches.map(packet => packet.request));
+      expect(requests.every(input => Buffer.byteLength(JSON.stringify(input)) <= ROLLING_LIMITS.requestBytes)).toBe(true);
+      expect(first.candidates).not.toContain("observation-3");
+      expect(first.candidates).not.toContain("observation-" + (first.turn - 9));
+      if (arm === "token-budget") {
+        // This fixture never fills another batch after the pin expires.
+        expect(row.batches.at(-1)?.turn).toBe(25);
+        expect(row.pendingEligibleTokens).toBeGreaterThan(0);
+        expect(row.pendingEligibleTokens).toBeLessThan(CADENCE_SETTINGS.tokenBatch);
+      } else {
+        expect(row.batches.some(batch => batch.turn >= 26 && batch.candidates.includes("observation-3"))).toBe(true);
+      }
+      expect(row.batches.some(batch => batch.superseded.includes("observation-8"))).toBe(true);
+      expect(row.batches.every(batch => batch.superseded.every(id => !batch.classifierMasks.includes(id)))).toBe(true);
+    },
+  );
 
   test("offline paired replay preserves originals and does not fabricate live measurements", async () => {
     const result = await runCadenceComparison(await temporary());
@@ -127,6 +127,11 @@ describe("matched rolling-mask schedules", () => {
       for (const id of record.masked)
         expect(pressure.batches.some(batch => batch.turn <= record.turn && batch.masked.includes(id))).toBe(true);
     expect(result.summary.every(summary => summary.usage === null && summary.total === 0)).toBe(true);
+    for (const summary of result.summary) {
+      expect(summary.ruleMasks).toBeGreaterThan(0);
+      expect(summary.failedPackets).toBe(0);
+      expect(summary.ruleMasks + summary.classifierMasks).toBe(summary.maskedOutputs + summary.heldMasks);
+    }
   });
 
   test("bounded adapters exercise live probes and record usage independently of offline estimates", async () => {
@@ -221,13 +226,41 @@ describe("matched rolling-mask schedules", () => {
     expect(row.calls.filter(call => call.kind === "model")).toHaveLength(3);
   });
 
-  test("classification failure leaves a partial row and exact originals for diagnosis", async () => {
+  test.each(["exception", "invalid-verdict"] as const)("retries a failed %s packet after four assistant turns", async mode => {
     const root = await temporary();
-    await expect(runCadenceRow(root, 0, "ten-turn", { answer, classify: async () => { throw Error("simulated provider failure"); } })).rejects.toThrow("simulated provider failure");
-    const partial = JSON.parse(await readFile(join(root, "cadence-1", "ten-turn", "row.json"), "utf8"));
+    let first = true;
+    const row = await runCadenceRow(root, 1, "pressure", { answer, classify: async (input, signal) => {
+      if (!first) return classify(input, signal);
+      first = false;
+      if (mode === "exception") throw Error("simulated provider failure");
+      return { ...await classify(input, signal), answers: {} };
+    } });
+    const batch = row.batches[0], failed = batch?.failures[0];
+    if (!batch || !failed) throw Error("Missing failed packet");
+    expect(failed.reason).toBe(mode === "exception" ? "request" : "invalid-verdict");
+    const id = failed.ids[0];
+    if (!id) throw Error("No failed candidate");
+    const retry = row.batches.find(other => other.turn > batch.turn && other.candidates.includes(id));
+    expect(retry?.turn).toBe(batch.turn + ROLLING_LIMITS.retryAfterTurns);
+    expect(retry?.candidates.at(-1)).toBe(failed.ids.at(-1));
+    expect(row.commits.filter(commit => commit.turn < batch.turn + ROLLING_LIMITS.retryAfterTurns)
+      .every(commit => !commit.masked.includes(id))).toBe(true);
+    expect(row.complete && row.originalsPreserved).toBe(true);
+    expect(summarizeCadence([row]).find(arm => arm.arm === "pressure")?.failedPackets).toBe(1);
+    const original = makeFixture(1).turns[1]?.observation.text;
+    if (!original) throw Error("Missing migration fixture");
+    expect(await readFile(join(root, row.seed, row.arm, "observation-2.txt"), "utf8"))
+      .toBe(original);
+  });
+
+  test("campaign cancellation still leaves a partial row and never dispatches another packet", async () => {
+    const root = await temporary(), controller = new AbortController();
+    await expect(runCadenceRow(root, 1, "ten-turn", {
+      answer, classify: async () => { controller.abort(); throw Error("campaign cancelled"); },
+    }, controller.signal)).rejects.toThrow("campaign cancelled");
+    const partial = JSON.parse(await readFile(join(root, "cadence-2", "ten-turn", "row.json"), "utf8"));
     expect(partial.complete).toBe(false);
-    expect(partial.calls.some((call: { error?: string }) => call.error === "simulated provider failure")).toBe(true);
-    expect(hash(await readFile(join(root, "cadence-1", "ten-turn", "observation-2.txt"), "utf8"))).toBe(hash(makeFixture(0).turns[1]?.observation.text ?? ""));
+    expect(partial.calls).toHaveLength(1);
   });
 
   test("recall only opens registered masked IDs and verifies exact original bytes", async () => {

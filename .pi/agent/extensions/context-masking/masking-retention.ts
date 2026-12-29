@@ -500,7 +500,7 @@ function requestFor(context: RollingContext, candidates: readonly RollingCandida
   };
 }
 
-export function packRollingRequests(
+function packRollingRequests(
   context: RollingContext | undefined,
   candidates: readonly RollingCandidate[],
 ): { batches: RollingRequestBatch[]; deferred: RollingCandidate[]; oversized: RollingCandidate[] } {
@@ -533,6 +533,21 @@ export function packRollingRequests(
   const allowed = batches.slice(0, ROLLING_LIMITS.maxRequests);
   for (const excess of batches.slice(ROLLING_LIMITS.maxRequests)) deferred.push(...excess.candidates);
   return { batches: allowed, deferred, oversized };
+}
+
+export function planRollingJudgment(
+  projection: readonly ProjectedSessionEntry[],
+  classifiable: readonly RollingCandidate[],
+) {
+  const context = buildRollingContext(projection);
+  // Rule-based masks need no classifier: superseded results, and old results too large to assess.
+  const superseded = classifiable.filter((candidate) => candidate.superseded);
+  const packed = packRollingRequests(context, classifiable.filter((candidate) => !candidate.superseded));
+  const oversizedOld = packed.oversized.filter((candidate) =>
+    candidate.turnsSince >= ROLLING_LIMITS.oversizedMaskAfterTurns
+  );
+  const deferred = [...packed.deferred, ...packed.oversized.filter(candidate => !oversizedOld.includes(candidate))];
+  return { context, batches: packed.batches, superseded, oversizedOld, deferred };
 }
 
 export function validateRollingDecisions(
