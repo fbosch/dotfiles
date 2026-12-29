@@ -115,7 +115,7 @@ export function latencyStats(values: readonly number[]) {
 }
 
 async function main(): Promise<void> {
-  const [modelRef = "openrouter/typesafe/jev-1.14", sampleArg = "50", seedArg = "1"] =
+  const [modelRef = "openrouter/typesafe/jev-1.16", sampleArg = "50", seedArg = "1"] =
     process.argv.slice(2);
   const [provider = "", ...idParts] = modelRef.split("/");
   const runtime = await ModelRuntime.create();

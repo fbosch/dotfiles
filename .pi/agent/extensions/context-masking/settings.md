@@ -81,7 +81,7 @@ Explicit search ranks a bounded set of text passages and image metadata with the
 
 ## Opt-in rolling masking
 
-This experimental mode sends complete eligible tool text and bounded conversation history to `openrouter/typesafe/jev-1.14`, even when the chat model uses another provider. It is off by default and does not enable, disable, or replace a compaction handler.
+This experimental mode sends complete eligible tool text and bounded conversation history to `openrouter/typesafe/jev-1.16`, even when the chat model uses another provider. It is off by default and does not enable, disable, or replace a compaction handler.
 
 1. Merge this fragment into global `~/.pi/agent/settings.json`, keeping existing compaction settings unchanged:
 
@@ -196,7 +196,7 @@ Enabling it sends conversation text, tool arguments, masks, artifact addresses, 
     "enabled": true,
     "mode": "extractive",
     "provider": "openrouter",
-    "model": "typesafe/jev-1.14",
+    "model": "typesafe/jev-1.16",
     "includeContent": true,
     "maxOutputBytes": 4000,
     "maxRequestBytes": 28000,

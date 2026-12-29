@@ -24,7 +24,7 @@ The offline command uses deterministic simulated retention decisions and makes n
    bun benchmarks/context-masking-cadence.ts
    ```
 
-Live mode requires existing credentials for `openai-codex/gpt-6.1-sol` and `openrouter/typesafe/jev-1.14`. It runs the offline comparison first, then permits at most 81 answer-model SDK invocations and 120 classifier SDK invocations across the whole campaign. Both set `maxRetries: 0`; the answer model uses SSE to avoid automatic WebSocket fallback. Requests have a 60-second deadline and the campaign has a 22.5-minute deadline. Counters describe client SDK invocations, not provider-internal attempts or billing.
+Live mode requires existing credentials for `openai-codex/gpt-6.1-sol` and `openrouter/typesafe/jev-1.16`. It runs the offline comparison first, then permits at most 81 answer-model SDK invocations and 120 classifier SDK invocations across the whole campaign. Both set `maxRetries: 0`; the answer model uses SSE to avoid automatic WebSocket fallback. Requests have a 60-second deadline and the campaign has a 22.5-minute deadline. Counters describe client SDK invocations, not provider-internal attempts or billing.
 
 3. Run the live comparison only when provider calls are intended.
 

@@ -209,7 +209,7 @@ export async function buildHistory(h: History, arm: Arm, scores: readonly number
 async function classify(h: History, runtime: ModelRuntime) {
   const model = runtime
     .getModelsOfType("classifier", "openrouter")
-    .find((m) => m.id === "typesafe/jev-1.14");
+    .find((m) => m.id === "typesafe/jev-1.16");
   if (!model) throw new Error("OpenRouter Jev classifier is unavailable");
   const scores: number[] = [];
   let cost = 0;
@@ -371,7 +371,7 @@ async function main() {
   const report = {
     root,
     model,
-    classifier: "openrouter/typesafe/jev-1.14",
+    classifier: "openrouter/typesafe/jev-1.16",
     classifierCost: selections.reduce((n, s) => n + s.cost, 0),
     selections,
     arms,

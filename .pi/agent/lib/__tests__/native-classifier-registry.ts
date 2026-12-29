@@ -25,8 +25,8 @@ export async function createNativeClassifierRegistry(): Promise<ModelRegistry> {
       ...registry.getModelsOfType("classifier", "openrouter"),
       {
         ...template,
-        id: "typesafe/jev-1.14",
-        name: "Jev 1.14",
+        id: "typesafe/jev-1.16",
+        name: "Jev 1.16",
         input: ["text", "image"],
         contextWindow: 262_144,
       },

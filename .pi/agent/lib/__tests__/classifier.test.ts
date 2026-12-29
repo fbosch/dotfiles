@@ -85,7 +85,7 @@ function observeRegistry(
 }
 
 describe("requestClassifier", () => {
-  test("falls back from Jev 1.14 to Luna through native adapters", async () => {
+  test("falls back from Jev 1.16 to Luna through native adapters", async () => {
     const observations: Observations = { lookups: [], maxRetries: [] };
     const registry = observeRegistry(await createNativeClassifierRegistry(), observations);
     let fetchCalls = 0;
@@ -104,7 +104,7 @@ describe("requestClassifier", () => {
       value: { answers: { gate: { type: "bool", probability: 0.9 } } },
     });
     expect(observations.lookups).toEqual([
-      { provider: OPENROUTER_PROVIDER_ID, id: "typesafe/jev-1.14" },
+      { provider: OPENROUTER_PROVIDER_ID, id: "typesafe/jev-1.16" },
       { provider: OPENROUTER_PROVIDER_ID, id: "openai/gpt-6-luna-decisions" },
     ]);
   });
@@ -133,7 +133,7 @@ describe("requestClassifier", () => {
       jev: { providers: [{ provider: OPENROUTER_PROVIDER_ID, model: "invalid-model" }] },
     });
     expect(loadClassifierPreferences(testAgentDirectory)).toEqual([
-      { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.14" },
+      { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.16" },
       { provider: OPENROUTER_PROVIDER_ID, model: "openai/gpt-6-luna-decisions" },
     ]);
   });
@@ -142,7 +142,7 @@ describe("requestClassifier", () => {
     writeSettings({
       classifier: {
         providers: [
-          { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.14" },
+          { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.16" },
           { provider: VERCEL_GATEWAY_PROVIDER_ID, model: "typesafe-ai/jev" },
         ],
       },

@@ -20,14 +20,14 @@ const runtime = await installed.ModelRuntime.create({
   allowModelNetwork: false,
 });
 const registry = new installed.ModelRegistry(runtime);
-const id = "typesafe/jev-1.14";
+const id = "typesafe/jev-1.16";
 // Supply the catalog entry explicitly so the adapter probe needs no catalog network access.
 registry.registerProvider("openrouter", {
   models: [
     {
       type: "classifier",
       id,
-      name: "Jev 1.14 runtime fixture",
+      name: "Jev 1.16 runtime fixture",
       api: "typesafe-system-one",
       baseUrl: "https://openrouter.ai/api/v1",
       input: ["text", "image"],

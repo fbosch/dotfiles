@@ -167,7 +167,7 @@ async function main() {
   console.error(JSON.stringify({ root, seed, cases: requested }));
   const runtime = await ModelRuntime.create();
   const model = runtime.getModel("vercel-ai-gateway", "openai/gpt-4.1-mini");
-  const classifier = runtime.getModelOfType("classifier", "openrouter", "typesafe/jev-1.14");
+  const classifier = runtime.getModelOfType("classifier", "openrouter", "typesafe/jev-1.16");
   if (!model || !classifier) throw new Error("Required chat or classifier model is unavailable");
   let lastStarted = -Infinity;
   let waitedMs = 0;

@@ -40,7 +40,7 @@ let native: ModelRegistry;
 let model: ClassifierModel<ClassifierApi>;
 beforeAll(async () => {
   native = await createNativeClassifierRegistry();
-  const template = native.findOfType("classifier", "openrouter", "typesafe/jev-1.14");
+  const template = native.findOfType("classifier", "openrouter", "typesafe/jev-1.16");
   if (!template) throw new Error("Missing native Jev fixture");
   model = template;
 });
@@ -98,7 +98,7 @@ test("OpenRouter images use documented multimodal state while native auth, mappi
   });
 });
 
-test("Jev 1.14 image rejection falls back to Luna without changing image payloads", async () => {
+test("Jev 1.16 image rejection falls back to Luna without changing image payloads", async () => {
   const attempts: string[] = [];
   const images = input.images;
   if (!images) throw new Error("Missing image fixture");
@@ -120,7 +120,7 @@ test("Jev 1.14 image rejection falls back to Luna without changing image payload
     },
   });
   expect(result).toMatchObject({ ok: true, value: { answers: { clean: { probability: 0.9 } } } });
-  expect(attempts).toEqual(["typesafe/jev-1.14", "openai/gpt-6-luna-decisions"]);
+  expect(attempts).toEqual(["typesafe/jev-1.16", "openai/gpt-6-luna-decisions"]);
 });
 
 test("native classifier gate bridges images once and blocks disabled requests before transport", async () => {

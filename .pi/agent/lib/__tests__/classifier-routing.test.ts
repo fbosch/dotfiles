@@ -36,8 +36,8 @@ beforeAll(async () => {
   if (!model) throw new Error("Missing native Jev fixture");
   // Keep the incompatible candidate text-only even when the native catalog gains image support.
   textModel = { ...model, input: ["text"] };
-  const vision = native.findOfType("classifier", "openrouter", "typesafe/jev-1.14");
-  if (!vision) throw new Error("Missing Jev 1.14 fixture");
+  const vision = native.findOfType("classifier", "openrouter", "typesafe/jev-1.16");
+  if (!vision) throw new Error("Missing Jev 1.16 fixture");
   imageModel = {
     ...vision,
     api: "fixture-vision",
@@ -153,7 +153,7 @@ describe("input-aware classifier routing", () => {
     });
     for (const request of [input, { ...input, images: [] }])
       expect((await requester()(fake, request)).ok).toBe(true);
-    expect(calls).toEqual(["typesafe/jev-1.14", "typesafe/jev-1.14"]);
+    expect(calls).toEqual(["typesafe/jev-1.16", "typesafe/jev-1.16"]);
   });
 
   test("a redaction failure prevents dispatch through both classifier boundaries", async () => {
@@ -183,7 +183,7 @@ describe("input-aware classifier routing", () => {
     }
   });
 
-  test("routes explicit images to Jev 1.14 without changing state, questions, or images", async () => {
+  test("routes explicit images to Jev 1.16 without changing state, questions, or images", async () => {
     const calls: string[] = [];
     const fake = registry(undefined, async (model, request, options) => {
       calls.push(model.id);
@@ -195,7 +195,7 @@ describe("input-aware classifier routing", () => {
       ok: true,
       value: { answers: { clean: { type: "bool", probability: 0.9 } } },
     });
-    expect(calls).toEqual(["typesafe/jev-1.14"]);
+    expect(calls).toEqual(["typesafe/jev-1.16"]);
   });
 
   test("supports configured registered models and skips incompatible image candidates", async () => {
@@ -254,7 +254,7 @@ describe("input-aware classifier routing", () => {
         })
       ).ok,
     ).toBe(true);
-    expect(calls).toEqual(["typesafe/jev-1.14", "vision-backup"]);
+    expect(calls).toEqual(["typesafe/jev-1.16", "vision-backup"]);
     expect(fetches).toBe(2);
   });
 
@@ -455,7 +455,7 @@ describe("input-aware classifier routing", () => {
 
   test("validates both routes, bounded preference lists, and unique provider/model pairs", () => {
     expect(resolveClassifierPreferences(undefined, "image")).toEqual([
-      { provider: "openrouter", model: "typesafe/jev-1.14" },
+      { provider: "openrouter", model: "typesafe/jev-1.16" },
       { provider: "openrouter", model: "openai/gpt-6-luna-decisions" },
     ]);
     const preference = { provider: "custom", model: "vision" };

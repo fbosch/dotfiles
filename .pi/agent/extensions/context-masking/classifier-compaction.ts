@@ -29,7 +29,7 @@ export const CLASSIFIER_DEFAULTS = {
   mode: "extractive" as "extractive" | "hybrid",
   maxSummaryInputBytes: 48_000,
   provider: "openrouter",
-  model: "typesafe/jev-1.14",
+  model: "typesafe/jev-1.16",
   includeContent: true,
   maxRequestBytes: 24_000,
   maxConcurrentAssessments: 1,

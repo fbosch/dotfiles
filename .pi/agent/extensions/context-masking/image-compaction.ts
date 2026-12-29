@@ -116,10 +116,10 @@ export async function classifyWithImages(
     }
   }
   if (messages.some(message => message.role === "bashExecution")) return fail("unsupported-content");
-  // shortcut: OpenRouter Jev 1.14 rejects five images per request. Keep pixels inline
+  // shortcut: Pi's classifier gate accepts at most four images per request. Keep pixels inline
   // until cross-image decisions can be batched without losing revisions.
   const exceedsJevImageLimit =
-    images.length > 4 && settings.provider === "openrouter" && settings.model === "typesafe/jev-1.14";
+    images.length > 4 && settings.provider === "openrouter" && settings.model.startsWith("typesafe/jev-");
   let normalized: NonNullable<ClassifierRequest["images"]>;
   try {
     normalized = [];

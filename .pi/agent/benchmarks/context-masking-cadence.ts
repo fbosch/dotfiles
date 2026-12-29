@@ -21,7 +21,7 @@ export function cacheSessionId(context: Context): string {
   return "cadence-" + hash(context.systemPrompt).slice(0, 32);
 }
 const ANSWER_MODEL = ["openai-codex", "gpt-6.1-sol"] as const;
-const CLASSIFIER_MODEL = ["openrouter", "typesafe/jev-1.14"] as const;
+const CLASSIFIER_MODEL = ["openrouter", "typesafe/jev-1.16"] as const;
 const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 type Classification = Awaited<ReturnType<ModelRuntime["classify"]>>;

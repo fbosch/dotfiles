@@ -8,7 +8,7 @@ import { createNativeClassifierRegistry } from "./native-classifier-registry";
 
 test("rolling turns reuse redactions only for their own live signal", async () => {
   const registry = await createNativeClassifierRegistry();
-  const model = registry.findOfType("classifier", "openrouter", "typesafe/jev-1.14");
+  const model = registry.findOfType("classifier", "openrouter", "typesafe/jev-1.16");
   if (!model) throw new Error("Missing classifier model");
   const directory = mkdtempSync(join(tmpdir(), "classifier-turn-"));
   const sanitizer = await getClassifierSanitizer();

@@ -80,7 +80,7 @@ export function armSettings(arm: Arm, modelId: string, thinking: ThinkingLevel) 
     contextMasking: { enabled: true, rollingEnabled: true, prefetchRecall: false, retentionDays: 0 },
     contextClassifierCompaction: {
       enabled: arm === "extractive", mode: "extractive", provider: "openrouter",
-      model: "typesafe/jev-1.14", includeContent: true, maxOutputBytes: MAX_SUMMARY_BYTES,
+      model: "typesafe/jev-1.16", includeContent: true, maxOutputBytes: MAX_SUMMARY_BYTES,
       maxRequestBytes: 28000, maxConcurrentAssessments: 2,
     },
     compactionModel: { enabled: false, model: "openai-codex/" + modelId, thinkingLevel: thinking },

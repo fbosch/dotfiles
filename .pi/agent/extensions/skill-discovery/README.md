@@ -26,7 +26,7 @@ Configure provider preferences in global `~/.pi/agent/settings.json`. The first 
 {
   "classifier": {
     "providers": [
-      { "provider": "openrouter", "model": "typesafe/jev-1.14" },
+      { "provider": "openrouter", "model": "typesafe/jev-1.16" },
       { "provider": "openrouter", "model": "openai/gpt-6-luna-decisions" }
     ]
   }

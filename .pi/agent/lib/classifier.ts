@@ -78,7 +78,7 @@ export interface ClassifierOptions {
 }
 
 const DEFAULT_PROVIDERS = [
-  { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.14" },
+  { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.16" },
   { provider: OPENROUTER_PROVIDER_ID, model: "openai/gpt-6-luna-decisions" },
 ] as const;
 type Preference = { provider: ClassifierProviderId; model: string };

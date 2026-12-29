@@ -45,7 +45,7 @@
     "enabled": true,
     "mode": "extractive",
     "provider": "openrouter",
-    "model": "typesafe/jev-1.14",
+    "model": "typesafe/jev-1.16",
     "includeContent": true,
     "maxOutputBytes": 4000,
     "maxRequestBytes": 28000,
@@ -136,7 +136,7 @@
     "providers": [
       {
         "provider": "openrouter",
-        "model": "typesafe/jev-1.14"
+        "model": "typesafe/jev-1.16"
       },
       {
         "provider": "openrouter",
@@ -146,7 +146,7 @@
     "imageProviders": [
       {
         "provider": "openrouter",
-        "model": "typesafe/jev-1.14"
+        "model": "typesafe/jev-1.16"
       },
       {
         "provider": "openrouter",

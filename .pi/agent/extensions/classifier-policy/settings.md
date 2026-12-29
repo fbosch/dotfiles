@@ -16,17 +16,17 @@ Run `/reload` once after installing this extension. The policy re-reads settings
 
 ## Input-aware routing
 
-Text-only requests use `classifier.providers`; requests containing images use `classifier.imageProviders`. Both default to Jev 1.14 through OpenRouter, with Luna Decisions as the fallback:
+Text-only requests use `classifier.providers`; requests containing images use `classifier.imageProviders`. Both default to Jev 1.16 through OpenRouter, with Luna Decisions as the fallback:
 
 ```json
 {
   "classifier": {
     "providers": [
-      { "provider": "openrouter", "model": "typesafe/jev-1.14" },
+      { "provider": "openrouter", "model": "typesafe/jev-1.16" },
       { "provider": "openrouter", "model": "openai/gpt-6-luna-decisions" }
     ],
     "imageProviders": [
-      { "provider": "openrouter", "model": "typesafe/jev-1.14" },
+      { "provider": "openrouter", "model": "typesafe/jev-1.16" },
       { "provider": "openrouter", "model": "openai/gpt-6-luna-decisions" }
     ]
   }
