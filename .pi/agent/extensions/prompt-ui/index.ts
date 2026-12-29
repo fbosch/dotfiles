@@ -108,7 +108,12 @@ export default function promptUi(pi: ExtensionAPI): void {
       if (!isWorking && workingPulse === 0 && interruptPulse === 0 && completionStartedAt === undefined) {
         stopWorkingPulse();
       }
-      activeTui?.requestRender();
+      // Only the gutter changed. Regular and unpatched Pi renderers need a normal frame.
+      if (activeTui && "requestDockRender" in activeTui && typeof activeTui.requestDockRender === "function") {
+        activeTui.requestDockRender();
+      } else {
+        activeTui?.requestRender();
+      }
     }, WORKING_FRAME_INTERVAL_MS);
   };
 
@@ -206,7 +211,7 @@ export default function promptUi(pi: ExtensionAPI): void {
 
     if (ctx.mode === "tui") {
       // Observe without consuming: Pi still needs focus reports for its own cleanup.
-      disposeFocusListener = ctx.ui.onTerminalInput((data) => {
+      disposeFocusListener = ctx.ui.onTerminalInput((data): undefined => {
         if (data !== "\u001b[I" && data !== "\u001b[O") return;
         const focused = data === "\u001b[I";
         if (focused === terminalFocused) return;

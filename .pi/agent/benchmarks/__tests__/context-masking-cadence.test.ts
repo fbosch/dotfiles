@@ -8,7 +8,7 @@ import {
   makeFixture, scoreProbe, shouldAssess,
 } from "../context-masking-cadence-policy";
 import {
-  CADENCE_PROVIDER_OPTIONS, cacheSessionId, retrieveOriginal, runCadenceComparison,
+  CADENCE_LIMITS, CADENCE_PROVIDER_OPTIONS, cacheSessionId, retrieveOriginal, runCadenceComparison,
   runCadenceRow, summarizeCadence, type CadenceAdapters,
 } from "../context-masking-cadence";
 
@@ -132,6 +132,23 @@ describe("matched rolling-mask schedules", () => {
       expect(summary.failedPackets).toBe(0);
       expect(summary.ruleMasks + summary.classifierMasks).toBe(summary.maskedOutputs + summary.heldMasks);
     }
+  });
+
+  test("large replays share 50 scripted turns and stay within the offline packet budget", async () => {
+    const result = await runCadenceComparison(await temporary(), undefined, undefined, "large");
+    expect(result.rows).toHaveLength(9);
+    for (const row of result.rows) {
+      expect(row.probes.map(probe => probe.turn)).toEqual([20, 35, 50]);
+      expect(row.originalsPreserved).toBe(true);
+      expect(row.calls).toEqual([]);
+    }
+    const packets = result.summary.reduce((sum, arm) => sum + arm.plannedPackets, 0);
+    expect(packets).toBeGreaterThan(0);
+    expect(packets).toBeLessThanOrEqual(CADENCE_LIMITS.classifierCalls);
+    const fixture = makeFixture(1, "large");
+    expect(fixture.turns).toHaveLength(50);
+    expect(fixture.turns.slice(0, 30)).toEqual(makeFixture(1).turns);
+    expect(fixture.probes[50]).toEqual(makeFixture(1).probes[30]);
   });
 
   test("bounded adapters exercise live probes and record usage independently of offline estimates", async () => {

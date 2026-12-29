@@ -24,7 +24,9 @@ The offline command uses deterministic simulated retention decisions and makes n
    bun benchmarks/context-masking-cadence.ts
    ```
 
-Live mode requires existing credentials for `openai-codex/gpt-6.1-sol` and `openrouter/typesafe/jev-1.16`. It runs the offline comparison first, then permits at most 81 answer-model SDK invocations and 120 classifier SDK invocations across the whole campaign. Both set `maxRetries: 0`; the answer model uses SSE to avoid automatic WebSocket fallback. Requests have a 60-second deadline and the campaign has a 22.5-minute deadline. Counters describe client SDK invocations, not provider-internal attempts or billing.
+Add `--large` to either command for 50 turns and a 50,000-token synthetic window. This keeps the original 30 turns, adds diagnostic output, and moves the probes to turns 20, 35 and 50. Check `plannedPackets` in the offline summary before a live run. Actual request counts depend on classifier decisions. Both sizes use the same campaign limits.
+
+Live mode resolves the repository’s Codex profile for answers and uses the default credential store for OpenRouter. It requires existing credentials for `openai-codex/gpt-6.1-sol` and `openrouter/typesafe/jev-1.16`. It runs the offline comparison first, then permits at most 81 answer-model SDK invocations and 120 classifier SDK invocations across the whole campaign. Both set `maxRetries: 0`; the answer model uses SSE to avoid automatic WebSocket fallback. Requests have a 60-second deadline and the campaign has a 22.5-minute deadline. Counters describe client SDK invocations, not provider-internal attempts or billing.
 
 3. Run the live comparison only when provider calls are intended.
 
@@ -38,7 +40,7 @@ Run regression tests through the repository test workflow. The new task is `test
 
 ## Controls
 
-Each arm sees the same 30-turn synthetic history for each of three workload shapes: small observations, bursty observations, and mixed observations. There is one seed per shape. Arm order rotates between seeds. A scripted turn is one assistant tool call plus its result. Answer probes and their recall follow-ups do not advance this clock.
+By default, each arm sees the same 30-turn synthetic history for each of three workload shapes: small observations, bursty observations, and mixed observations. There is one seed per shape. Arm order rotates between seeds. A scripted turn is one assistant tool call plus its result. Answer probes and their recall follow-ups do not advance this clock.
 
 All arms use:
 
@@ -48,7 +50,7 @@ All arms use:
 - Up to four 24,000-byte requests per assessment turn. Extra packets wait for the next eligible turn. Superseded results and oversized results at least six turns old count as rule-based decisions, separate from classifier decisions.
 - The same classifier question. A keep probability of at least 0.35 retains the whole observation; lower probabilities permit an exact archive reference. Failed packets leave originals visible. Untried observations take priority, and retries wait four assistant turns. This comparison does not generate excerpts or summaries.
 - A minimum batch saving of 100 estimated tokens. Already committed replacements remain stable. There is no forced final flush, so each row reports the remaining eligible backlog and, for `pressure`, its held masks.
-- Disabled conversation compaction, fixed answer probes at turns 20, 25, and 30, and the same exact-ID archive retrieval tool. Turn 25 samples an unchanged-prefix interval between ten-turn masking batches. The production lexical recall and automatic prefetch pipeline are not under test.
+- Disabled conversation compaction, default answer probes at turns 20, 25, and 30, and the same exact-ID archive retrieval tool. Turn 25 samples an unchanged-prefix interval between ten-turn masking batches. The production lexical recall and automatic prefetch pipeline are not under test.
 
 Each main-model run gets a fresh system-prefix namespace from its in-memory session and a derived SDK `sessionId`. Both remain stable within that row and differ across cohorts, seeds, and arms. The Codex SDK maps the session ID to `prompt_cache_key`. The benchmark does not impose warmup calls, sleeps, or cache retention overrides; provider-side cache behavior remains uncontrolled. Answer-model reasoning uses the SDK default without an explicit override. Probes use disposable message arrays: their answers and retrieved originals do not become evidence for later probes. Live reports identify this behavior as `protocolVersion: 5`.
 

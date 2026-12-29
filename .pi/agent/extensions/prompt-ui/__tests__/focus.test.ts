@@ -21,7 +21,7 @@ const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
 type TerminalInput = Parameters<ExtensionContext["ui"]["onTerminalInput"]>[0];
 type EditorFactory = Exclude<Parameters<ExtensionContext["ui"]["setEditorComponent"]>[0], undefined>;
 
-async function createFixture() {
+async function createFixture(requestDockRender?: () => void) {
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
   const listeners = new Set<TerminalInput>();
   let renderRequests = 0;
@@ -30,6 +30,7 @@ async function createFixture() {
   const tui = {
     mode: "regular",
     terminal: { rows: 40, columns: 120 },
+    requestDockRender,
     requestRender: () => { renderRequests += 1; },
   } as unknown as TUI;
   setThemeInstance(loadThemeFromPath(new URL("../../../themes/zenwritten-dark.json", import.meta.url).pathname));
@@ -87,6 +88,23 @@ async function createFixture() {
   };
 }
 
+test("animation ticks refresh only the dock when supported and pause on blur", async () => {
+  let frames = 0;
+  const fixture = await createFixture(() => { frames++; });
+  try {
+    await fixture.fire("agent_start");
+    const fullRequests = fixture.requests();
+    await Bun.sleep(125);
+    expect(frames).toBeGreaterThan(0);
+    expect(fixture.requests()).toBe(fullRequests);
+    fixture.input("\u001b[O");
+    const paused = frames;
+    await Bun.sleep(125);
+    expect(frames).toBe(paused);
+  } finally {
+    await fixture.fire("session_shutdown");
+  }
+});
 test("pauses animation redraws on blur and resumes at the frozen position", async () => {
   const fixture = await createFixture();
   try {

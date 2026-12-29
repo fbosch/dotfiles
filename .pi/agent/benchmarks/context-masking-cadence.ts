@@ -4,6 +4,10 @@ import { join } from "node:path";
 import type { AssistantMessage, Context, Usage } from "@earendil-works/pi-ai";
 import { convertToLlm, getAgentDir, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { openProfileCredentials } from "../extensions/auth-profiles/profile-credentials";
+import { resolveProfile } from "../extensions/auth-profiles/profile-resolver";
+import { projectIsTrusted } from "../extensions/auth-profiles/project-trust";
+import { createOpenAiCodexProfileAdapter } from "../extensions/auth-profiles/providers/openai-codex";
 import { CLASSIFIER_DEFAULTS } from "../extensions/context-masking/classifier-compaction";
 import {
   assessmentKey, collectRollingCandidates, commitReady, planRollingJudgment, rollingQueue,
@@ -11,7 +15,7 @@ import {
 } from "../extensions/context-masking/masking-retention";
 import { placeholder } from "../extensions/context-masking/policy";
 import {
-  CADENCE_ARMS, CADENCE_SETTINGS, hash,
+  CADENCE_ARMS, CADENCE_SETTINGS, cadenceSettings, type CadenceSize, hash,
   makeFixture, scoreProbe, shouldAssess, textTokens,
   type CadenceArm, type CadenceFixture, type Observation,
 } from "./context-masking-cadence-policy";
@@ -36,7 +40,7 @@ export interface CadenceAdapters {
 }
 interface RecordedCall { kind: "classifier" | "model"; ms: number; requestBytes: number; usage?: Usage; error?: string }
 interface MaskBatch {
-  turn: number; snapshotHash: string; candidates: string[]; kept: string[]; masked: string[];
+  turn: number; packets: number; snapshotHash: string; candidates: string[]; kept: string[]; masked: string[];
   superseded: string[]; oversized: string[]; classifierMasks: string[]; deferred: string[];
   failures: Array<{ ids: string[]; reason: "request" | "invalid-verdict" }>;
   estimatedSavedTokens: number;
@@ -74,7 +78,7 @@ async function judgeBatch(
 ) {
   const ids = (items: readonly RollingCandidate[]) => items.map(item => item.sourceId);
   const batch: MaskBatch = {
-    turn, snapshotHash: hash(JSON.stringify(plan.context ?? null)), candidates: ids(candidates),
+    turn, packets: plan.batches.length, snapshotHash: hash(JSON.stringify(plan.context ?? null)), candidates: ids(candidates),
     superseded: ids(plan.superseded), oversized: ids(plan.oversizedOld), deferred: ids(plan.deferred),
     failures: [], kept: [], masked: [], classifierMasks: [], estimatedSavedTokens: 0,
   };
@@ -160,8 +164,9 @@ async function runProbe(fixture: CadenceFixture, turn: number, manager: SessionM
     probe.score = scoreProbe(facts, "");
   } finally { probe.ms = performance.now() - started; }
 }
-export async function runCadenceRow(root: string, seedIndex: number, arm: CadenceArm, adapters?: CadenceAdapters, signal = new AbortController().signal): Promise<CadenceRow> {
-  const fixture = makeFixture(seedIndex), directory = join(root, fixture.seed, arm);
+export async function runCadenceRow(root: string, seedIndex: number, arm: CadenceArm, adapters?: CadenceAdapters, signal = new AbortController().signal, size: CadenceSize = "standard"): Promise<CadenceRow> {
+  const { contextWindow } = cadenceSettings(size);
+  const fixture = makeFixture(seedIndex, size), directory = join(root, fixture.seed, arm);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const manager = SessionManager.inMemory(directory), byEntry = new Map<string, Observation>(), assessed = new Set<string>(), masked = new Set<string>(), archives = new Map<string, Archive>();
   const row: CadenceRow = { seed: fixture.seed, workload: fixture.workload, arm, fixtureHash: hash(JSON.stringify(fixture)), complete: false,
@@ -208,8 +213,8 @@ export async function runCadenceRow(root: string, seedIndex: number, arm: Cadenc
         ? (newest - oldest) / (recent.length - 1) : undefined;
       const heldSavedTokens = held.reduce((sum, replacement) => sum + replacement.saved, 0);
       const ready = arm === "pressure" && heldSavedTokens >= CADENCE_SETTINGS.minBatchSavedTokens &&
-        commitReady({ tokens: contextTokens, contextWindow: CADENCE_SETTINGS.contextWindow }, heldSavedTokens);
-      const queue = !ready && shouldAssess(arm, step.number, candidates, { contextTokens, growthPerTurn, heldSavedTokens })
+        commitReady({ tokens: contextTokens, contextWindow }, heldSavedTokens);
+      const queue = !ready && shouldAssess(arm, step.number, candidates, { contextWindow, contextTokens, growthPerTurn, heldSavedTokens })
         ? rollingQueue(manager.getBranch(), candidates) : [];
       if (queue.length) {
         const plan = planRollingJudgment(projection, queue);
@@ -239,7 +244,7 @@ export async function runCadenceRow(root: string, seedIndex: number, arm: Cadenc
       }
       const heldSaved = held.reduce((sum, replacement) => sum + replacement.saved, 0);
       if (held.length && heldSaved >= CADENCE_SETTINGS.minBatchSavedTokens &&
-        commitReady({ tokens: contextTokens, contextWindow: CADENCE_SETTINGS.contextWindow }, heldSaved))
+        commitReady({ tokens: contextTokens, contextWindow }, heldSaved))
         commit(held.splice(0), step.number);
       await runProbe(fixture, step.number, manager, archives, masked, row, adapters, signal);
     }
@@ -266,6 +271,7 @@ export function summarizeCadence(rows: readonly CadenceRow[]) {
       classifierMasks: batches.reduce((sum, batch) => sum + batch.classifierMasks.length, 0),
       ruleMasks: batches.reduce((sum, batch) => sum + batch.superseded.length + batch.oversized.length, 0),
       failedPackets: batches.reduce((sum, batch) => sum + batch.failures.length, 0),
+      plannedPackets: batches.reduce((sum, batch) => sum + batch.packets, 0),
       classifierCalls: calls.filter(call => call.kind === "classifier").length, modelCalls: calls.filter(call => call.kind === "model").length,
       classifierMs: calls.filter(call => call.kind === "classifier").reduce((sum, call) => sum + call.ms, 0),
       probeMs: probes.reduce((sum, probe) => sum + (probe.ms ?? 0), 0), recalls: probes.reduce((sum, probe) => sum + probe.recalls, 0),
@@ -280,31 +286,47 @@ export function summarizeCadence(rows: readonly CadenceRow[]) {
       usageComplete: calls.length > 0 && calls.every(call => call.usage !== undefined), originalsPreserved: selected.every(row => row.originalsPreserved) };
   });
 }
-export async function runCadenceComparison(root: string, adapters?: CadenceAdapters, signal?: AbortSignal) {
+export async function runCadenceComparison(root: string, adapters?: CadenceAdapters, signal?: AbortSignal, size: CadenceSize = "standard") {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const rows: CadenceRow[] = [];
   for (let seed = 0; seed < 3; seed++) {
     const arms = CADENCE_ARMS.map((_, index) => CADENCE_ARMS[(index + seed) % CADENCE_ARMS.length] ?? CADENCE_ARMS[0]);
     for (const arm of arms) {
-      rows.push(await runCadenceRow(root, seed, arm, adapters, signal));
+      rows.push(await runCadenceRow(root, seed, arm, adapters, signal, size));
       await writeFile(join(root, "partial.json"), JSON.stringify({ rows, summary: summarizeCadence(rows) }, null, 2));
     }
-    const paired = rows.filter(row => row.seed === makeFixture(seed).seed);
+    const paired = rows.filter(row => row.seed === makeFixture(seed, size).seed);
     if (new Set(paired.map(row => row.fixtureHash)).size !== 1) throw Error("Paired fixture histories differ");
   }
   return { rows, summary: summarizeCadence(rows) };
 }
+async function createAnswerRuntime() {
+  const agentDir = getAgentDir(), cwd = process.cwd();
+  const selection = await resolveProfile(
+    { cwd, isProjectTrusted: () => projectIsTrusted(cwd, agentDir) },
+    { agentDir },
+  );
+  const credentials = await openProfileCredentials(
+    createOpenAiCodexProfileAdapter(agentDir), selection.profile, selection.profileOrder,
+  );
+  return ModelRuntime.create({ credentials, refreshOnCreate: false, allowModelNetwork: false });
+}
+
 async function main() {
   const args = process.argv.slice(2);
-  if (args.some(arg => arg !== "--run")) throw Error("Usage: bun benchmarks/context-masking-cadence.ts [--run]");
+  if (args.some(arg => arg !== "--run" && arg !== "--large")) throw Error("Usage: bun benchmarks/context-masking-cadence.ts [--large] [--run]");
+  const size = args.includes("--large") ? "large" : "standard";
+  const settings = cadenceSettings(size);
   const root = await mkdtemp(join(tmpdir(), "context-masking-cadence-"));
   console.error(JSON.stringify({ root }));
-  const preflight = await runCadenceComparison(join(root, "preflight"));
-  await writeFile(join(root, "preflight.json"), JSON.stringify({ mode: "offline-simulation", providerCalls: 0, ...preflight }, null, 2));
+  const preflight = await runCadenceComparison(join(root, "preflight"), undefined, undefined, size);
+  await writeFile(join(root, "preflight.json"), JSON.stringify({ mode: "offline-simulation", providerCalls: 0, size, settings, ...preflight }, null, 2));
   if (!args.includes("--run")) { console.log(JSON.stringify({ root, mode: "offline-simulation", summary: preflight.summary })); return; }
   const settingsPath = join(getAgentDir(), "settings.json"), settingsBefore = hash(await readFile(settingsPath, "utf8"));
+  // The repository selects Codex credentials; OpenRouter stays on the default store.
+  const answerRuntime = await createAnswerRuntime();
   const runtime = await ModelRuntime.create({ refreshOnCreate: false, allowModelNetwork: false });
-  const answer = runtime.getModel(...ANSWER_MODEL), classifier = runtime.getModelOfType("classifier", ...CLASSIFIER_MODEL);
+  const answer = answerRuntime.getModel(...ANSWER_MODEL), classifier = runtime.getModelOfType("classifier", ...CLASSIFIER_MODEL);
   if (!answer || !classifier) throw Error("Configured comparison models unavailable");
   const campaign = AbortSignal.timeout(CADENCE_LIMITS.campaignMs);
   let classifierCalls = 0, modelCalls = 0, failure: string | undefined;
@@ -315,23 +337,23 @@ async function main() {
     },
     answer: async (context, signal) => {
       if (++modelCalls > CADENCE_LIMITS.modelCalls) throw Error("Answer campaign call limit");
-      return runtime.completeSimple(answer, context, { ...CADENCE_PROVIDER_OPTIONS, transport: "sse", sessionId: cacheSessionId(context), signal: AbortSignal.any([signal, AbortSignal.timeout(CADENCE_LIMITS.requestMs)]), maxTokens: 1_200 });
+      return answerRuntime.completeSimple(answer, context, { ...CADENCE_PROVIDER_OPTIONS, transport: "sse", sessionId: cacheSessionId(context), signal: AbortSignal.any([signal, AbortSignal.timeout(CADENCE_LIMITS.requestMs)]), maxTokens: 1_200 });
     },
   };
   let comparison: Awaited<ReturnType<typeof runCadenceComparison>> | undefined;
-  try { comparison = await runCadenceComparison(join(root, "live"), adapters, campaign); }
+  try { comparison = await runCadenceComparison(join(root, "live"), adapters, campaign, size); }
   catch (error) { failure = error instanceof Error ? error.message : String(error); }
   const liveSettingsUnchanged = settingsBefore === hash(await readFile(settingsPath, "utf8"));
   if (!liveSettingsUnchanged) failure ??= "Live settings changed during experiment";
   const report = { protocolVersion: 5, status: failure ? "failed" : "complete", failure, root, models: { answer: ANSWER_MODEL, classifier: CLASSIFIER_MODEL },
-    controls: { ...CADENCE_SETTINGS, limits: CADENCE_LIMITS, liveSettingsUnchanged,
+    controls: { ...settings, size, limits: CADENCE_LIMITS, liveSettingsUnchanged,
       providerOptions: { ...CADENCE_PROVIDER_OPTIONS, mainTransport: "sse" },
       probeHistory: "Disposable per-probe messages; answers and retrieved originals never enter later replay history",
       turnDefinition: "One scripted assistant/tool-result pair; probes and recall follow-ups do not advance the scheduling clock",
       classifierPolicy: "Production rolling judgment on projected history; classifier and rule-based mask decisions reported separately.",
       rollingLimits: ROLLING_LIMITS,
       protections: "Same recent-ten-turn window, explicit schema pin until turn26, structured failure until exact successful retry",
-      pressurePolicy: "Production lead-time classification and pressure commit: decisions are held until the context estimate reaches 50% of a " + CADENCE_SETTINGS.contextWindow + "-token synthetic window with a batch of at least 10% of it, or 90%",
+      pressurePolicy: "Production lead-time classification and pressure commit: decisions are held until the context estimate reaches 50% of a " + settings.contextWindow + "-token synthetic window with a batch of at least 10% of it, or 90%",
       compaction: "Disabled in every arm", cache: "Unique stable system-prefix namespace and SDK sessionId per cohort/seed/arm, rotating arm order; provider cache uncontrolled; no imposed warmup or sleep",
       recall: "Same bounded exact-ID archive tool in every arm; production lexical recall/prefetch is not under test" },
     limitations: "Three workload shapes with one seed each; scripted histories and fact probes, not autonomous task completion. Estimates are UTF-8 bytes/4, not provider token counts. SDK catalog pricing is not actual Codex subscription billing. No winner is asserted by this runner.",

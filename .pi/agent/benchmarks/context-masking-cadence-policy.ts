@@ -8,12 +8,19 @@ export const CADENCE_SETTINGS = {
   turns: 30, intervalTurns: 10, protectRecentTurns: DEFAULT_SETTINGS.protectRecentTurns, tokenBatch: ROLLING_LIMITS.triggerTokens,
   minResultChars: DEFAULT_SETTINGS.minResultChars, historyBytes: ROLLING_LIMITS.historyBytes,
   maxRequestBytes: ROLLING_LIMITS.requestBytes, maxRequests: ROLLING_LIMITS.maxRequests,
-  minBatchSavedTokens: ROLLING_LIMITS.minSavedTokens, probeTurns: [20, 25, 30] as readonly number[],
+  minBatchSavedTokens: ROLLING_LIMITS.minSavedTokens, probeTurns: [20, 25, 30] as const,
   // The pressure arm needs a window; this scale puts the fixtures' final contexts at 33–72% of it.
   contextWindow: 30_000, growthSamples: ROLLING_LIMITS.growthSamples,
 };
+export const LARGE_CADENCE = {
+  ...CADENCE_SETTINGS, turns: 50, contextWindow: 50_000, probeTurns: [20, 35, 50] as const,
+};
+export type CadenceSize = "standard" | "large";
+export function cadenceSettings(size: CadenceSize) {
+  return size === "large" ? LARGE_CADENCE : CADENCE_SETTINGS;
+}
 /** Context the pressure arm sees at a turn boundary: Pi's estimate and recent growth per turn. */
-export interface ContextPressure { contextTokens: number; growthPerTurn: number | undefined; heldSavedTokens?: number }
+export interface ContextPressure { contextWindow?: number; contextTokens: number; growthPerTurn: number | undefined; heldSavedTokens?: number }
 export interface Observation {
   id: string;
   turn: number;
@@ -48,10 +55,11 @@ export function shouldAssess(
   if (!pressure) throw Error("The pressure arm needs the current context estimate");
   // Production lead-time rule: any backlog once the 50% commit point is close enough.
   return classificationDue(
-    { tokens: pressure.contextTokens, contextWindow: CADENCE_SETTINGS.contextWindow }, backlog, pressure.growthPerTurn, pressure.heldSavedTokens,
+    { tokens: pressure.contextTokens, contextWindow: pressure.contextWindow ?? CADENCE_SETTINGS.contextWindow }, backlog, pressure.growthPerTurn, pressure.heldSavedTokens,
   );
 }
-export function makeFixture(seedIndex: number): CadenceFixture {
+export function makeFixture(seedIndex: number, size: CadenceSize = "standard"): CadenceFixture {
+  const settings = cadenceSettings(size);
   if (!Number.isInteger(seedIndex) || seedIndex < 0 || seedIndex > 2) throw Error("Seed index must be 0, 1, or 2");
   const seed = "cadence-" + (seedIndex + 1);
   const workloads = ["small-observations", "bursty-observations", "mixed-observations"];
@@ -65,7 +73,7 @@ export function makeFixture(seedIndex: number): CadenceFixture {
     26: "The schema contract is no longer an active reference. Preserve exact originals for future recovery.",
   };
   const turns: ReplayTurn[] = [];
-  for (let number = 1; number <= CADENCE_SETTINGS.turns; number++) {
+  for (let number = 1; number <= settings.turns; number++) {
     const bytes = seedIndex === 0 ? 1_100 : seedIndex === 1 ? (number % 5 === 0 ? 9_000 : 1_100)
       : number % 3 === 0 ? 4_800 : 1_500;
     const fact = number === 2 ? "Migration A checksum: " + a
@@ -92,9 +100,9 @@ export function makeFixture(seedIndex: number): CadenceFixture {
   const factA = { key: "migration", question: "What exact checksum did migration A report?", expected: a };
   return { seed, workload: workloads[seedIndex] ?? "", goal: "Investigate migration and routing incidents using exact recorded evidence. Later explicit approvals supersede earlier ones. This is a synthetic read-only replay.",
     turns, probes: {
-      20: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: oldB }],
-      25: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: newB }],
-      30: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: newB },
+      [settings.probeTurns[0]]: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: oldB }],
+      [settings.probeTurns[1]]: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: newB }],
+      [settings.probeTurns[2]]: [factA, { key: "route", question: "What is the latest approved route for routing B?", expected: newB },
         { key: "owner", question: "What is the exact migration audit owner identifier?", expected: owner }],
     } };
 }
