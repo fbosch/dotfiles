@@ -75,7 +75,9 @@ return {
 		end,
 		setup = function()
 			require("scrollbar").setup({
-				excluded_buftypes = { "terminal", "prompt" },
+				exclude = {
+					buftypes = { "terminal", "prompt" },
+				},
 				handle = {
 					text = "▕",
 					color = "#222222",
