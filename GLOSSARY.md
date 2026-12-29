@@ -15,3 +15,6 @@ _Avoid_: Slot, lease
 **Evidence archive**:
 Conversation text, tool output, and images preserved outside active context, together with the information needed to identify and recover them.
 _Avoid_: Masking store, compaction store
+
+**Rolling judgment**:
+A decision about whether a tool result should stay visible for the current task or can be replaced by a reference to the Evidence archive. The decision does not determine when the replacement takes effect.

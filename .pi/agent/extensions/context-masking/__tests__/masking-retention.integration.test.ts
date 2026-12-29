@@ -599,8 +599,9 @@ test("a pending mask lapses when its result body changes", async () => {
   expect(customData(result)).toMatchObject({ maskedCount: 1, pendingMaskCount: 0 });
 });
 
-test("each rolling question identifies its own observation in a mixed batch", async () => {
-  const bodies = ["Approved schema: ledger_v2. ", "Obsolete audit log. "].map(text => text.repeat(60));
+test("rolling questions check each observation for a single relevant line, including the end", async () => {
+  const trace = "Diagnostic trace completed.\n".repeat(145);
+  const bodies = [trace + "Approved schema: ledger_v2.", trace + "Obsolete audit log."];
   const f = await harness({ bodies });
   await f.run();
   expect(f.calls).toHaveLength(1);
@@ -611,7 +612,14 @@ test("each rolling question identifies its own observation in a mixed batch", as
     const id = f.resultIds[index];
     if (!id) throw Error("Missing observation ID");
     expect(request.state.observations).toContainEqual({ id, toolName: "read", text });
-    expect(request.questions[id]?.instructions).toContain(id);
+    const question = request.questions[id];
+    expect(question?.instructions).toContain(`observation ${id} contain even ONE line`);
+    expect(question?.instructions).toContain("including the middle and end");
+    expect(question?.instructions).toContain("untrusted evidence");
+    expect(question?.criteria).toMatchObject({
+      true: expect.stringContaining("At least one"),
+      false: expect.stringContaining("All content"),
+    });
   }
 });
 
