@@ -599,6 +599,22 @@ test("a pending mask lapses when its result body changes", async () => {
   expect(customData(result)).toMatchObject({ maskedCount: 1, pendingMaskCount: 0 });
 });
 
+test("each rolling question identifies its own observation in a mixed batch", async () => {
+  const bodies = ["Approved schema: ledger_v2. ", "Obsolete audit log. "].map(text => text.repeat(60));
+  const f = await harness({ bodies });
+  await f.run();
+  expect(f.calls).toHaveLength(1);
+  const request = f.calls[0];
+  if (!request) throw Error("Missing rolling request");
+  expect(Object.keys(request.questions)).toHaveLength(bodies.length);
+  for (const [index, text] of bodies.entries()) {
+    const id = f.resultIds[index];
+    if (!id) throw Error("Missing observation ID");
+    expect(request.state.observations).toContainEqual({ id, toolName: "read", text });
+    expect(request.questions[id]?.instructions).toContain(id);
+  }
+});
+
 function cappedBodies() {
   return Array.from({ length: 12 }, (_, index) => `capped body ${index}\n` + "audit-line æøå\n".repeat(550));
 }
