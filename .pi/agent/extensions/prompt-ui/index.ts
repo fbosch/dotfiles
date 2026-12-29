@@ -15,6 +15,7 @@ import {
   WORKING_FRAME_INTERVAL_MS,
   WORKING_SWEEP_FRAMES,
 } from "./working-gutter";
+import { watchTerminalVisibility } from "./terminal-visibility";
 
 const WORKING_FADE_MS = 400;
 const INTERRUPT_HOLD_MS = 600;
@@ -22,7 +23,7 @@ const INTERRUPT_FADE_MS = 400;
 const PROFILE_STATUS_KEY = "auth-profile";
 const STARTUP_TIME_STATUS_KEY = "startup-time";
 
-export default function promptUi(pi: ExtensionAPI): void {
+export default function promptUi(pi: ExtensionAPI, watchVisibility = watchTerminalVisibility): void {
   let isWorking = false;
   let workingPulseIndex = 0;
   let workingPulse = 0;
@@ -36,7 +37,11 @@ export default function promptUi(pi: ExtensionAPI): void {
   let completionEligible = false;
   let completionStartedAt: number | undefined;
   let completionPulse = 0;
-  let workingPulseTimer: ReturnType<typeof setInterval> | undefined;
+  let workingPulseTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastActivity = 0;
+  let windowVisible: boolean | undefined;
+  let stopVisibility = () => {};
+  const canAnimate = () => windowVisible ?? terminalFocused;
   let activeTui: TUI | undefined;
   let terminalFocused = true;
   let disposeFocusListener = () => {};
@@ -61,7 +66,7 @@ export default function promptUi(pi: ExtensionAPI): void {
       runInterrupted = true;
       interruptStartedAt = performance.now();
       interruptPulse = 1;
-      if (terminalFocused) activeTui?.requestRender();
+      if (canAnimate()) activeTui?.requestRender();
     },
     getBranch: () => getBranch(),
     getProfileName: () => getProfileName(),
@@ -70,14 +75,14 @@ export default function promptUi(pi: ExtensionAPI): void {
 
   const stopWorkingPulse = () => {
     if (workingPulseTimer === undefined) return;
-    clearInterval(workingPulseTimer);
+    clearTimeout(workingPulseTimer);
     workingPulseTimer = undefined;
   };
 
-  const updateWorkingPulse = (advancePosition: boolean) => {
+  const updateWorkingPulse = (steps: number) => {
     const now = performance.now();
     if (isWorking) {
-      if (advancePosition) workingPulseIndex = (workingPulseIndex + 1) % WORKING_SWEEP_FRAMES;
+      workingPulseIndex = (workingPulseIndex + steps) % WORKING_SWEEP_FRAMES;
       workingPulse = 1 - (1 - fadeInFrom) * gutterFade(now - fadeInStartedAt, WORKING_FADE_MS);
     } else {
       workingPulse = fadeFrom * gutterFade(now - fadeStartedAt, WORKING_FADE_MS);
@@ -95,31 +100,71 @@ export default function promptUi(pi: ExtensionAPI): void {
 
   const startWorkingPulse = () => {
     if (
-      !terminalFocused ||
+      !canAnimate() ||
       activeTui === undefined ||
       workingPulseTimer !== undefined ||
       (!isWorking && workingPulse === 0 && interruptPulse === 0 && completionStartedAt === undefined)
     ) {
       return;
     }
-    workingPulseTimer = setInterval(() => {
-      updateWorkingPulse(true);
-      // Feedback can outlive settlement until its own fade finishes.
-      if (!isWorking && workingPulse === 0 && interruptPulse === 0 && completionStartedAt === undefined) {
-        stopWorkingPulse();
-      }
+    // Skip alternate frames during quiet waits without slowing the 1.2-second sweep.
+    const steps = isWorking && interruptStartedAt === undefined && performance.now() - lastActivity >= 2000 ? 2 : 1;
+    workingPulseTimer = setTimeout(() => {
+      workingPulseTimer = undefined;
+      updateWorkingPulse(steps);
       // Only the gutter changed. Regular and unpatched Pi renderers need a normal frame.
       if (activeTui && "requestDockRender" in activeTui && typeof activeTui.requestDockRender === "function") {
         activeTui.requestDockRender();
       } else {
         activeTui?.requestRender();
       }
-    }, WORKING_FRAME_INTERVAL_MS);
+      if (!isWorking && workingPulse === 0 && interruptPulse === 0 && completionStartedAt === undefined) {
+        endVisibilityWatch();
+      } else {
+        startWorkingPulse();
+      }
+    }, WORKING_FRAME_INTERVAL_MS * steps);
   };
+
+  const syncVisibility = (wasVisible: boolean) => {
+    if (wasVisible === canAnimate()) return;
+    if (!canAnimate()) {
+      stopWorkingPulse();
+      if (!isWorking) endVisibilityWatch();
+      return;
+    }
+    updateWorkingPulse(0);
+    startWorkingPulse();
+    activeTui?.requestRender();
+  };
+
+  const endVisibilityWatch = () => {
+    // A hidden window may return without a focus event after the agent has settled.
+    if (windowVisible === false && !isWorking) {
+      workingPulse = interruptPulse = completionPulse = 0;
+      fadeFrom = 0;
+      interruptStartedAt = completionStartedAt = undefined;
+      activeTui?.requestRender();
+    }
+    stopVisibility();
+    stopVisibility = () => {};
+    windowVisible = undefined;
+  };
+
+  const markActivity = () => { lastActivity = performance.now(); };
 
   pi.on("agent_start", () => {
     stopWorkingPulse();
+    endVisibilityWatch();
+    markActivity();
     isWorking = true;
+    if (activeTui) {
+      stopVisibility = watchVisibility(visible => {
+        const wasVisible = canAnimate();
+        windowVisible = visible;
+        syncVisibility(wasVisible);
+      });
+    }
     if (workingPulse === 0) workingPulseIndex = 0;
     fadeInFrom = workingPulse;
     fadeInStartedAt = performance.now();
@@ -130,7 +175,7 @@ export default function promptUi(pi: ExtensionAPI): void {
     completionStartedAt = undefined;
     completionPulse = 0;
     startWorkingPulse();
-    if (terminalFocused) activeTui?.requestRender();
+    if (canAnimate()) activeTui?.requestRender();
   });
 
   // agent_end can precede retries and boundary continuations; only final settlement shows completion.
@@ -151,8 +196,12 @@ export default function promptUi(pi: ExtensionAPI): void {
         completionPulse = 0;
       }
     }
-    startWorkingPulse();
-    if (terminalFocused) activeTui?.requestRender();
+    stopWorkingPulse();
+    if (canAnimate()) {
+      activeTui?.requestRender();
+      startWorkingPulse();
+    }
+    if (workingPulseTimer === undefined) endVisibilityWatch();
   });
 
   // Custom compaction can finish after agent_settled; redraw the live usage counter then.
@@ -162,7 +211,13 @@ export default function promptUi(pi: ExtensionAPI): void {
   });
 
   pi.on("message_start", () => invalidateContextUsage());
-  pi.on("message_update", () => invalidateContextUsage());
+  pi.on("message_update", () => {
+    markActivity();
+    invalidateContextUsage();
+  });
+  pi.on("tool_execution_start", markActivity);
+  pi.on("tool_execution_update", markActivity);
+  pi.on("tool_execution_end", markActivity);
   pi.on("message_end", () => invalidateContextUsage());
   pi.on("session_tree", () => {
     invalidateContextUsage();
@@ -171,6 +226,7 @@ export default function promptUi(pi: ExtensionAPI): void {
   pi.on("session_shutdown", () => {
     sessionGeneration += 1;
     stopWorkingPulse();
+    endVisibilityWatch();
     disposeFocusListener();
     disposeFocusListener = () => {};
     isWorking = false;
@@ -194,6 +250,7 @@ export default function promptUi(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     const generation = ++sessionGeneration;
     stopWorkingPulse();
+    endVisibilityWatch();
     completionEligible = false;
     completionStartedAt = undefined;
     completionPulse = 0;
@@ -214,16 +271,9 @@ export default function promptUi(pi: ExtensionAPI): void {
       disposeFocusListener = ctx.ui.onTerminalInput((data): undefined => {
         if (data !== "\u001b[I" && data !== "\u001b[O") return;
         const focused = data === "\u001b[I";
-        if (focused === terminalFocused) return;
+        const wasVisible = canAnimate();
         terminalFocused = focused;
-        if (!focused) {
-          stopWorkingPulse();
-          return;
-        }
-        // Expire fades by elapsed time, but resume the sweep at its frozen position.
-        updateWorkingPulse(false);
-        startWorkingPulse();
-        activeTui?.requestRender();
+        syncVisibility(wasVisible);
       });
     }
 

@@ -21,7 +21,10 @@ const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
 type TerminalInput = Parameters<ExtensionContext["ui"]["onTerminalInput"]>[0];
 type EditorFactory = Exclude<Parameters<ExtensionContext["ui"]["setEditorComponent"]>[0], undefined>;
 
-async function createFixture(requestDockRender?: () => void) {
+async function createFixture(
+  requestDockRender?: () => void,
+  watchVisibility: NonNullable<Parameters<typeof promptUi>[1]> = () => () => {},
+) {
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
   const listeners = new Set<TerminalInput>();
   let renderRequests = 0;
@@ -72,7 +75,7 @@ async function createFixture(requestDockRender?: () => void) {
     },
     events: { on: () => () => {} },
     getThinkingLevel: () => "low",
-  } as unknown as ExtensionAPI);
+  } as unknown as ExtensionAPI, watchVisibility);
   const fire = async (event: string, payload: unknown = {}) => { await handlers.get(event)?.(payload, ctx); };
   await fire("session_start");
   return {
@@ -87,6 +90,55 @@ async function createFixture(requestDockRender?: () => void) {
     removedListeners: () => removedListeners,
   };
 }
+
+test("window visibility overrides focus and restores the sweep without keyboard focus", async () => {
+  let visible = (_value: boolean) => {};
+  let disposed = 0;
+  let frames = 0;
+  const fixture = await createFixture(() => { frames++; }, update => {
+    visible = update;
+    update(true);
+    return () => { disposed++; };
+  });
+  try {
+    await fixture.fire("agent_start");
+    fixture.input("\u001b[O");
+    await Bun.sleep(140);
+    expect(frames).toBeGreaterThan(0);
+    visible(false);
+    const paused = frames;
+    await Bun.sleep(140);
+    expect(frames).toBe(paused);
+    visible(true);
+    await Bun.sleep(140);
+    expect(frames).toBeGreaterThan(paused);
+    await fixture.fire("agent_settled");
+    await Bun.sleep(550);
+    expect(disposed).toBe(1);
+  } finally {
+    await fixture.fire("session_shutdown");
+  }
+});
+
+test("quiet waits halve redraws and streaming restores normal cadence", async () => {
+  let frames = 0;
+  const fixture = await createFixture(() => { frames++; });
+  try {
+    await fixture.fire("agent_start");
+    await Bun.sleep(2150);
+    frames = 0;
+    await Bun.sleep(600);
+    const quiet = frames;
+    expect(quiet).toBeGreaterThan(0);
+    expect(quiet).toBeLessThanOrEqual(7);
+    await fixture.fire("message_update");
+    frames = 0;
+    await Bun.sleep(600);
+    expect(frames).toBeGreaterThan(quiet);
+  } finally {
+    await fixture.fire("session_shutdown");
+  }
+});
 
 test("animation ticks refresh only the dock when supported and pause on blur", async () => {
   let frames = 0;
