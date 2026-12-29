@@ -13,6 +13,7 @@ import { getAgentDir, type ModelRegistry, SettingsManager } from "@earendil-work
 import { isMatching, match, P } from "ts-pattern";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { getClassifierSanitizer } from "./classifier-sanitizer";
 import { readJsonConfig } from "./extension-config";
 import { redactSecretValues } from "./secret-redaction";
 
@@ -180,6 +181,16 @@ function loadClassifierSettings(
 const registryContexts = new WeakMap<ClassifierRegistry, ClassifierSettingsContext>();
 const registryGates = new WeakMap<ClassifierRegistry, ClassifierRegistry["classify"]>();
 
+// Pi loads extensions separately. Put the scope opener on the gate, not in shared global state.
+const openTurn = Symbol.for("dotfiles:pi-classifier-redaction-turn");
+type TurnClassifier = ClassifierRegistry["classify"] & {
+  [openTurn]?: (signal: AbortSignal) => () => void;
+};
+
+export function beginClassifierTurn(classify: TurnClassifier | undefined, signal: AbortSignal) {
+  return classify?.[openTurn]?.(signal);
+}
+
 export function installClassifierGate(
   registry: ClassifierRegistry,
   context: ClassifierSettingsContext,
@@ -187,8 +198,9 @@ export function installClassifierGate(
 ): () => void {
   registryContexts.set(registry, context);
   const original = registry.classify;
+  const turns = new WeakMap<AbortSignal, Map<string, string>>();
   // Gate the native boundary too: codemode can call classify without the shared requester.
-  const guarded: ClassifierRegistry["classify"] = async (model, input, options) => {
+  const guarded: TurnClassifier = async (model, input, options) => {
     const settings = loadClassifierSettings(registryContexts.get(registry), agentDirectory);
     if (!settings?.enabled) {
       return {
@@ -201,7 +213,17 @@ export function installClassifierGate(
         timestamp: Date.now(),
       };
     }
-    return classifyWithInput(original.bind(registry), model, redactClassifierInput(input), options);
+    const signal = options?.signal;
+    const sanitized = await redactClassifierInput(input, signal, signal && turns.get(signal));
+    return classifyWithInput(original.bind(registry), model, sanitized, options);
+  };
+  guarded[openTurn] = (signal) => {
+    const cache = new Map<string, string>();
+    turns.set(signal, cache);
+    return () => {
+      turns.delete(signal);
+      cache.clear();
+    };
   };
   registry.classify = guarded;
   registryGates.set(registry, guarded);
@@ -312,12 +334,47 @@ export function assertClassifierInput(value: unknown): asserts value is Classifi
     throw new Error("Classifier state and questions exceed 64 KB");
 }
 
-function redactClassifierInput(input: ClassifierRequestContext): ClassifierRequestContext {
+async function redactClassifierInput(
+  input: ClassifierRequestContext,
+  signal?: AbortSignal,
+  seen = new Map<string, string>(),
+): Promise<ClassifierRequestContext> {
   assertClassifierInput(input);
-  const redacted = redactSecretValues({ state: input.state, questions: input.questions });
-  return redacted.state === input.state && redacted.questions === input.questions
-    ? input
-    : { ...input, ...redacted };
+  const text = redactSecretValues({ state: input.state, questions: input.questions });
+  const detector = await getClassifierSanitizer();
+  async function visit(value: unknown): Promise<unknown> {
+    signal?.throwIfAborted();
+    if (typeof value === "string") {
+      const prior = seen.get(value);
+      if (prior !== undefined) return prior;
+      const { text: safe } = await detector.sanitize(value);
+      signal?.throwIfAborted();
+      seen.set(value, safe);
+      return safe;
+    }
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      const items = [];
+      for (const item of value) items.push(await visit(item));
+      return items.every((item, index) => item === value[index]) ? value : items;
+    }
+    // Question IDs and choice labels are protocol keys, not text to rewrite.
+    const entries = Object.entries(value);
+    const sanitized = [];
+    for (const [key, child] of entries) sanitized.push([key, await visit(child)] as const);
+    return sanitized.every(([, child], i) => child === entries[i]?.[1])
+      ? value
+      : Object.fromEntries(sanitized);
+  }
+  const output = {
+    ...input,
+    state: await visit(text.state),
+    questions: await visit(text.questions),
+  };
+  signal?.throwIfAborted();
+  if (output.state === input.state && output.questions === input.questions) return input;
+  assertClassifierInput(output);
+  return output;
 }
 async function classifyWithInput(
   classify: ClassifierRegistry["classify"],
@@ -545,8 +602,16 @@ export function createClassifierRequester(now: () => number = Date.now, agentDir
     if (!preferences) return fail("invalid-config", "config");
     const timeoutMs = options.timeoutMs ?? DEFAULT_CLASSIFIER_TIMEOUT_MS;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return fail("invalid-config", "config");
-    // The installed native gate owns redaction; standalone requesters still protect their boundary.
-    if (registry.classify !== registryGates.get(registry)) input = redactClassifierInput(input);
+    // The native gate must wrap images only after sanitizing the state used for transport validation.
+    const gated = registry.classify === registryGates.get(registry);
+    const classify = registry.classify.bind(registry);
+    if (!gated) {
+      try {
+        input = await redactClassifierInput(input, options.signal);
+      } catch {
+        return fail(options.signal?.aborted ? "caller-cancellation" : "invalid-input", "request");
+      }
+    }
     if (options.signal?.aborted) return fail("caller-cancellation", "request");
     const overall = new AbortController();
     const timer = setTimeout(() => overall.abort(), Math.max(1, Math.floor(timeoutMs)));
@@ -617,13 +682,12 @@ export function createClassifierRequester(now: () => number = Date.now, agentDir
         let result: ClassifierResult | undefined;
         try {
           // Our shared cooldown and fallback policy owns retries; avoid retrying the same primary first.
+          const requestOptions = { signal: attempt.signal, maxRetries: 0, fetch };
           result = await withinDeadline(
             () =>
-              classifyWithInput(registry.classify.bind(registry), model, input, {
-                signal: attempt.signal,
-                maxRetries: 0,
-                fetch,
-              }),
+              gated
+                ? classify(model, input, requestOptions)
+                : classifyWithInput(classify, model, input, requestOptions),
             attempt.signal,
           );
         } finally {

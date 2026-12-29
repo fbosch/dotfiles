@@ -25,3 +25,21 @@ export function isClassifierContentFilterError(error: unknown): boolean {
     "message" in detail && typeof detail.message === "string" &&
     detail.message.startsWith("Request blocked by content filter:");
 }
+
+export function classifierFailure(
+  reason: "invalid-verdict" | "aborted" | "provider-error" | "exception",
+  error: unknown,
+  request: number,
+  bytes: number,
+  candidates: number,
+) {
+  // A provider can echo arbitrary input. Only persist fixed categories and numeric metadata.
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const match = /^System One API error \(([45]\d{2})\):/u.exec(message.trim());
+  const batch = { request, bytes, candidates };
+  if (!match) return { ...batch, category: reason };
+  const status = Number(match[1]);
+  const category = isClassifierContentFilterError(message) ? "content-filter" :
+    status === 429 ? "rate-limit" : "http";
+  return { ...batch, category, status };
+}

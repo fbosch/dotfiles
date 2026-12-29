@@ -130,21 +130,24 @@ test("native classifier gate bridges images once and blocks disabled requests be
     { cwd: directory, isProjectTrusted: () => false },
     directory,
   );
+  const request = { ...input, state: { log: "Host: 192.0.2.42" } };
   let fetches = 0;
   const fetch = Object.assign(
     async (url: RequestInfo | URL, init?: RequestInit) => {
       fetches++;
       expect(String(url)).toBe("https://openrouter.ai/api/alpha/decisions");
-      expect(JSON.parse(String(init?.body)).state).toHaveLength(3);
+      const { state } = JSON.parse(String(init?.body));
+      expect(state).toHaveLength(3);
+      expect(JSON.parse(state[0])).toEqual({ log: "Host: [REDACTED]" });
       return Response.json(wireResponse);
     },
     { preconnect: globalThis.fetch.preconnect },
   );
   try {
-    expect((await fake.classify(model, input, { fetch })).stopReason).toBe("stop");
-    expect((await createClassifierRequester(Date.now, directory)(fake, input, { fetch })).ok).toBe(
-      true,
-    );
+    expect((await fake.classify(model, request, { fetch })).stopReason).toBe("stop");
+    expect(
+      (await createClassifierRequester(Date.now, directory)(fake, request, { fetch })).ok,
+    ).toBe(true);
     expect(fetches).toBe(2);
     writeFileSync(
       join(directory, "settings.json"),

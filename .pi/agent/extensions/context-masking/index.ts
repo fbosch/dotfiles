@@ -10,6 +10,7 @@ import {
   type TurnEndEvent,
   type TurnEndEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { beginClassifierTurn } from "../../lib/classifier";
 import { buildIndex, withIndex } from "./artifact-index";
 import { CLASSIFIER_DEFAULTS } from "./classifier-compaction";
 import { isClassifierCheckpoint, registerClassifierCompaction } from "./classifier-hook";
@@ -21,6 +22,7 @@ import {
   placeholder,
   selectMasks,
 } from "./policy";
+import { classifierFailure } from "./compaction-diagnostics";
 import {
   assessmentKey,
   awaitWithAbort,
@@ -140,6 +142,7 @@ async function rollingBoundary(
     .filter((candidate) => !oversizedOld.includes(candidate))
     .map((candidate) => candidate.sourceId));
   const failedAttempts: RollingCandidate[] = [];
+  const classifierFailures: ReturnType<typeof classifierFailure>[] = [];
   let classifierDecisionCount = 0;
   const decisions = new Map<string, boolean>();
   for (const candidate of [...superseded, ...oversizedOld]) decisions.set(candidate.sourceId, false);
@@ -167,31 +170,42 @@ async function rollingBoundary(
     for (const batch of packed.batches)
       for (const candidate of batch.candidates) deferredIds.add(candidate.sourceId);
   } else {
-    for (const batch of packed.batches) {
-      if (!isFresh(signal)) return undefined;
-      requestCount++;
-      requestBytes += batch.bytes;
-      beforeAwait();
-      const started = performance.now();
-      try {
-        const result = await awaitWithAbort(classify(batch.request, signal), signal);
-        classifierDurationMs += performance.now() - started;
+    const endTurn = beginClassifierTurn(ctx.modelRegistry.classify, signal);
+    try {
+      for (const batch of packed.batches) {
         if (!isFresh(signal)) return undefined;
-        if (result.usage) usageRecords.push(result.usage);
-        else usageUnavailable = true;
-        const batchDecisions = validateRollingDecisions(result, batch.candidates);
-        if (!batchDecisions) {
+        requestCount++;
+        const recordFailure = (reason: Parameters<typeof classifierFailure>[0], error?: unknown) => {
           failedAttempts.push(...batch.candidates);
-          continue;
+          classifierFailures.push(classifierFailure(reason, error, requestCount, batch.bytes, batch.candidates.length));
+        };
+        requestBytes += batch.bytes;
+        beforeAwait();
+        const started = performance.now();
+        try {
+          const result = await awaitWithAbort(classify(batch.request, signal), signal);
+          classifierDurationMs += performance.now() - started;
+          if (!isFresh(signal)) return undefined;
+          if (result.usage) usageRecords.push(result.usage);
+          else usageUnavailable = true;
+          const batchDecisions = validateRollingDecisions(result, batch.candidates);
+          if (!batchDecisions) {
+            if (result.stopReason === "stop") recordFailure("invalid-verdict");
+            else if (result.stopReason === "aborted") recordFailure("aborted");
+            else recordFailure("provider-error", result.errorMessage);
+            continue;
+          }
+          classifierDecisionCount += batchDecisions.size;
+          for (const [sourceId, keep] of batchDecisions) decisions.set(sourceId, keep);
+        } catch (error) {
+          classifierDurationMs += performance.now() - started;
+          if (!isFresh(signal)) return undefined;
+          usageUnavailable = true;
+          recordFailure("exception", error);
         }
-        classifierDecisionCount += batchDecisions.size;
-        for (const [sourceId, keep] of batchDecisions) decisions.set(sourceId, keep);
-      } catch {
-        classifierDurationMs += performance.now() - started;
-        if (!isFresh(signal)) return undefined;
-        usageUnavailable = true;
-        failedAttempts.push(...batch.candidates);
       }
+    } finally {
+      endTurn?.();
     }
   }
   if (!isFresh(signal)) return undefined;
@@ -298,6 +312,7 @@ async function rollingBoundary(
         ? { status: "available", requests: usageRecords }
         : { status: "unavailable" },
       classifierDecisionCount,
+      classifierFailures,
       failedAttempts: failedAttempts.map(({ sourceId, bodyDigest }) => ({ sourceId, bodyDigest })),
       assessments,
     },

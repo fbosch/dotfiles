@@ -88,12 +88,17 @@ describe("input-aware classifier routing", () => {
       const token = `ghp_${["A7fK9mP2qR5t", "V8xY3bC6dE1g", "H4jL0nS2wZ8u"].join("").slice(0, 36)}`;
       const request: ClassifierRequestContext = {
         ...imageInput,
-        state: { text: `Inspect ${token}`, nested: [{ password: "example-password" }] },
+        state: {
+          text: `Inspect ${token}`,
+          nested: [
+            { password: "example-password", log: "Contact: søren@example.dk. Host: 192.0.2.42" },
+          ],
+        },
         questions: {
           clean: {
             type: "bool",
-            instructions: `Inspect ${token}`,
-            criteria: { true: `Use ${token}`, false: "Skip" },
+            instructions: `Inspect ${token} at 2001:db8::1`,
+            criteria: { true: `Use ${token}`, false: "Skip demo@example.com." },
           },
         },
       };
@@ -104,12 +109,12 @@ describe("input-aware classifier routing", () => {
         expect(redacted.images).toBe(request.images);
         expect(redacted.state).toEqual({
           text: "Inspect [REDACTED]",
-          nested: [{ password: "[REDACTED]" }],
+          nested: [{ password: "[REDACTED]", log: "Contact: [REDACTED]. Host: [REDACTED]" }],
         });
-        expect(redacted.questions.clean?.instructions).toBe("Inspect [REDACTED]");
+        expect(redacted.questions.clean?.instructions).toBe("Inspect [REDACTED] at [REDACTED]");
         expect(redacted.questions.clean?.criteria).toEqual({
           true: "Use [REDACTED]",
-          false: "Skip",
+          false: "Skip [REDACTED].",
         });
         expect(JSON.stringify(redacted)).not.toContain(token);
         return success(model);
@@ -149,6 +154,33 @@ describe("input-aware classifier routing", () => {
     for (const request of [input, { ...input, images: [] }])
       expect((await requester()(fake, request)).ok).toBe(true);
     expect(calls).toEqual(["typesafe/jev-1.14", "typesafe/jev-1.14"]);
+  });
+
+  test("a redaction failure prevents dispatch through both classifier boundaries", async () => {
+    let calls = 0;
+    const fake = registry(undefined, async (model) => {
+      calls++;
+      return success(model);
+    });
+    const redact = spyOn(secretRedaction, "redactSecretValues").mockImplementation(() => {
+      throw new Error("Redaction failed");
+    });
+    try {
+      expect((await requester()(fake, input)).ok).toBe(false);
+      const restore = installClassifierGate(
+        fake,
+        { cwd: directory, isProjectTrusted: () => false },
+        directory,
+      );
+      try {
+        await expect(fake.classify(textModel, input)).rejects.toThrow("Redaction failed");
+      } finally {
+        restore();
+      }
+      expect(calls).toBe(0);
+    } finally {
+      redact.mockRestore();
+    }
   });
 
   test("routes explicit images to Jev 1.14 without changing state, questions, or images", async () => {

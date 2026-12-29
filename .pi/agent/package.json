@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@clack/prompts": "0.11.0",
+    "@link-foundation/sensitive-data-sanitizer": "2.3.3",
     "@resvg/resvg-js": "2.6.2",
     "@tanstack/charts": "0.16.2",
     "@toon-format/toon": "2.1.0",

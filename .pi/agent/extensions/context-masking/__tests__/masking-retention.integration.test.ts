@@ -432,6 +432,30 @@ test("kept assessments persist only after a boundary commit and are scoped to th
   expect(f.calls).toHaveLength(3);
 });
 
+test("rolling diagnostics distinguish provider failures without saving provider text", async () => {
+  const cases = [
+    { status: 403, message: "Request blocked by content filter: [EMAIL]", category: "content-filter" },
+    { status: 403, message: "Forbidden", category: "http" },
+    { status: 429, message: "Rate limited", category: "rate-limit" },
+    { status: 503, message: "Unavailable", category: "http" },
+  ];
+  for (const { status, message, category } of cases) {
+    const detail = JSON.stringify({ error: { code: status, message, private: "private@example.org" } });
+    const f = await harness({ classify: async (_ctx, request) => ({
+      ...response(request),
+      stopReason: "error",
+      errorMessage: `System One API error (${status}): ${detail}`,
+    }) });
+    const result = await f.run();
+    const data = customData(result);
+    expect(data.classifierFailures).toEqual([
+      { request: 1, bytes: data.requestBytes, candidates: 1, category, status },
+    ]);
+    expect(JSON.stringify(data)).not.toContain("private@example.org");
+    expect(edits(result)).toEqual([]);
+  }
+});
+
 for (const mode of ["missing", "unknown", "invalid", "failed"] as const) {
   test("retains complete text for " + mode + " classifier results", async () => {
     const f = await harness({ classify: async (_ctx, request) => {
@@ -448,6 +472,9 @@ for (const mode of ["missing", "unknown", "invalid", "failed"] as const) {
     const result = await f.run();
     expect(edits(result)).toEqual([]);
     expect(customData(result)).toMatchObject({ maskedCount: 0, assessedCount: 0, deferredCount: 1 });
+    expect(customData(result).classifierFailures).toMatchObject([
+      { category: mode === "failed" ? "exception" : "invalid-verdict" },
+    ]);
   });
 }
 
