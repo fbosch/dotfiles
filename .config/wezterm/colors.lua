@@ -33,8 +33,9 @@ return function(config)
 			source = {
 				File = scanlines_path,
 			},
-			-- Stretch the single pixel horizontally to avoid a render quad per column of pixels.
-			width = "100%",
+			-- Show only the span between the two pixel centers to avoid fading at the texture edges.
+			width = "200%",
+			horizontal_align = "Center",
 			height = "1cell",
 			-- Keep scanlines on the text cell grid below Hyprland's top padding.
 			vertical_offset = is_hyprland and 4 or 0,
