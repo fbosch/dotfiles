@@ -33,11 +33,12 @@ return function(config)
 			source = {
 				File = scanlines_path,
 			},
-			width = "1px",
+			-- Stretch the single pixel horizontally to avoid a render quad per column of pixels.
+			width = "100%",
 			height = "1cell",
 			-- Keep scanlines on the text cell grid below Hyprland's top padding.
 			vertical_offset = is_hyprland and 4 or 0,
-			repeat_x = "Repeat",
+			repeat_x = "NoRepeat",
 			repeat_y = "Repeat",
 			opacity = 0.66,
 		},
