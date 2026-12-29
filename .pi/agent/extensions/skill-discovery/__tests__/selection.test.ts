@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type {
   BeforeAgentStartEvent,
-  BeforeAgentStartEventResult,
+
   ExtensionAPI,
   ExtensionContext,
   Skill,
@@ -40,48 +40,21 @@ function skill(
 }
 
 function extensionHarness(dependencies: Parameters<typeof createSkillSelectionExtension>[0] = {}) {
-  let handler:
-    | ((
-        event: BeforeAgentStartEvent,
-        context: ExtensionContext,
-      ) =>
-        | Promise<BeforeAgentStartEventResult | undefined>
-        | BeforeAgentStartEventResult
-        | undefined)
-    | undefined;
-  const extension = createSkillSelectionExtension(dependencies);
-  const api = {
-    events: createEventBus(),
-    registerEntryRenderer: () => {},
-    appendEntry: () => {},
-    registerCommand: () => {},
-    on: (name: string, callback: typeof handler) => {
-      if (name === "before_agent_start") handler = callback;
-    },
-  } as unknown as ExtensionAPI;
-  extension(api);
-  if (handler === undefined) throw new Error("extension did not register a handler");
-  return handler;
+  return lifecycleHarness(dependencies).handler;
 }
 
 function lifecycleHarness(dependencies: Parameters<typeof createSkillSelectionExtension>[0] = {}) {
-  let handler:
-    | ((event: BeforeAgentStartEvent, context: ExtensionContext) => Promise<unknown> | unknown)
-    | undefined;
   let statusCommand: ((args: string, context: ExtensionContext) => Promise<void>) | undefined;
   const extension = createSkillSelectionExtension(dependencies);
-  extension({
+  const handler = extension({
     events: createEventBus(),
     registerEntryRenderer: () => {},
-    appendEntry: () => {},
     registerCommand: (name: string, definition: { handler: typeof statusCommand }) => {
       if (name === "classifier-status") statusCommand = definition.handler;
     },
-    on: (name: string, callback: typeof handler) => {
-      if (name === "before_agent_start") handler = callback;
-    },
+    on: () => {},
   } as unknown as ExtensionAPI);
-  if (handler === undefined || statusCommand === undefined) throw new Error("extension incomplete");
+  if (!statusCommand) throw new Error("extension incomplete");
   return { handler, statusCommand };
 }
 

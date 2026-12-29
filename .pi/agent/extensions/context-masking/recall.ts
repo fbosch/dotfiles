@@ -16,6 +16,7 @@ import {
   type ClassifierOptions,
   type ClassifierRequestResult,
 } from "../../lib/classifier";
+import { type EvaluateAdvisory, isAcknowledgement, registerBackgroundAdvisory, withinAdvisoryBudget } from "../shared/prompt-advisory";
 import { callsFor } from "./artifact-index";
 import {
   SavedArtifactSnapshotChanged,
@@ -1661,17 +1662,20 @@ async function approvePrefetch(
   return { queries: approved, ...(response.usage === undefined ? {} : { usage: response.usage }) };
 }
 
-export function registerRecallPrefetch(
-  pi: Pick<ExtensionAPI, "on">,
+export function createRecallPrefetch(
   artifactRoot: (ctx: ExtensionContext) => string = () =>
     join(getAgentDir(), "cache", "context-masking"),
   enabled: (ctx: ExtensionContext) => boolean = () => true,
   dependencies: { classifier?: RecallClassifier } = {},
-) {
-  pi.on("before_agent_start", async (event, ctx) => {
+): EvaluateAdvisory {
+  return async (event, ctx, runSignal = ctx.signal) => {
     if (event.messageType !== "user" || !enabled(ctx)) return undefined;
+    if (isAcknowledgement(event.prompt)) return undefined;
+    const deadline = performance.now() + DEFAULT_CLASSIFIER_TIMEOUT_MS;
     const queries = prefetchQueries(event.prompt);
-    if (queries.length === 0) return undefined;
+    // Ordinary one-term queries can never meet the two-term evidence gate.
+    if (!queries.some(query => lexicalQuery(query).terms.length >= 2 || /[\d_-]/u.test(query))) return undefined;
+    const cancellable = (signal: AbortSignal) => runSignal ? AbortSignal.any([signal, runSignal]) : signal;
 
     const visible = new Set<string>();
     for (const message of ctx.sessionManager.buildSessionProjection().messages) {
@@ -1683,25 +1687,28 @@ export function registerRecallPrefetch(
         if (/^(?:\d+│)+/u.test(line) && isEvidence(line)) visible.add(evidenceKey(line));
       }
     }
-    const report = await recallBatch(
-      ctx.sessionManager.getBranch(), artifactRoot(ctx), queries, 2, undefined, prefetchTuning.coverage,
+    const report = await withinAdvisoryBudget(deadline - performance.now(), signal => recallBatch(
+      ctx.sessionManager.getBranch(), artifactRoot(ctx), queries, 2, cancellable(signal), prefetchTuning.coverage,
       MAX_PREFETCH_QUERIES, true, visible,
-    );
-    // The classifier runs only after a lexical match, so ordinary prompts add no latency.
-    if (report.passages.length === 0) return undefined;
+    ));
+    if (!report?.passages.length || runSignal?.aborted) return undefined;
     const classify: RecallClassifier = dependencies.classifier ?? ((input, options) =>
       requestClassifier(ctx.modelRegistry, input, {
         ...options,
         settingsContext: { cwd: ctx.cwd, isProjectTrusted: () => ctx.isProjectTrusted() },
       }));
-    const approved = await approvePrefetch(report.queries, classify);
+    const remaining = deadline - performance.now();
+    const approved = await withinAdvisoryBudget(remaining, signal =>
+      approvePrefetch(report.queries, (input, options) =>
+        classify(input, { ...options, signal: cancellable(signal), timeoutMs: remaining })),
+    );
     if (!approved) return undefined;
     return {
       message: {
         customType: "context-masking-recall",
         content: renderBatch(approved.queries, report).text,
         display: false,
-        // shortcut: before_agent_start results cannot bill usage, so prefetch classifier cost is
+        // shortcut: boundary messages cannot bill usage, so prefetch classifier cost is
         // recorded here but missing from session cost; report it once Pi accepts hook usage.
         details: {
           rankingSource: "classifier" as const,
@@ -1709,5 +1716,12 @@ export function registerRecallPrefetch(
         },
       },
     };
-  });
+  };
+}
+
+export function registerRecallPrefetch(
+  pi: Pick<ExtensionAPI, "on">,
+  ...options: Parameters<typeof createRecallPrefetch>
+) {
+  return registerBackgroundAdvisory(pi, createRecallPrefetch(...options));
 }

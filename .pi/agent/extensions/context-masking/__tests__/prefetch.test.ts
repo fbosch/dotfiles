@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClassifierAnswer } from "@earendil-works/pi-ai";
-import type { BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { RECALL_PREFETCH_TASK, prefetchTuning, type RecallClassifier, recallSaved, registerRecallPrefetch } from "../recall";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { RECALL_PREFETCH_TASK, prefetchTuning, type RecallClassifier, recallSaved, createRecallPrefetch } from "../recall";
 import { approveEveryCandidate, sessionWith } from "./fixtures";
 import { userStartEvent } from "../../shared/__tests__/agent-start-events";
 
@@ -24,13 +24,10 @@ async function setup(texts: string[], options: { classifier?: RecallClassifier }
     paths.push(path);
   }
   manager.appendCustomEntry("context-masking", { items: paths.map((path, index) => ({ path, entryId: resultIds[index]!, toolName: "read" })) });
-  type Handler = (event: BeforeAgentStartEvent, ctx: ExtensionContext) => Promise<BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  registerRecallPrefetch({ on: (_name: string, callback: Handler) => { handler = callback; } } as unknown as Pick<ExtensionAPI, "on">, () => root, () => true, {
+  const handler = createRecallPrefetch(() => root, () => true, {
     classifier: options.classifier ?? approveEveryCandidate,
   });
   const invoke = async (prompt: string) => {
-    if (!handler) throw Error("Missing prefetch handler");
     return handler(userStartEvent(prompt), { sessionManager: manager } as unknown as ExtensionContext);
   };
   return { manager, root, paths, invoke };
@@ -172,6 +169,19 @@ test("prefetch injects nothing when the classifier rejects every candidate or fa
     const f = await setup(texts, { classifier });
     expect(await f.invoke("What was the archived audit receipt?")).toBeUndefined();
   }
+});
+
+test("acknowledgements bypass the archive and session projection", async () => {
+  const f = await setup(["go ahead and inspect the previous workflow"]);
+  let projections = 0;
+  const project = f.manager.buildSessionProjection.bind(f.manager);
+  f.manager.buildSessionProjection = (...args) => {
+    projections++;
+    return project(...args);
+  };
+  expect(await f.invoke("go ahead")).toBeUndefined();
+  expect(await f.invoke("done")).toBeUndefined();
+  expect(projections).toBe(0);
 });
 
 test("prefetch skips the classifier when no lexical match passes the gate", async () => {

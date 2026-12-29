@@ -1,14 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
 import type {
-  BeforeAgentStartEvent,
-  BeforeAgentStartEventResult,
-  ExtensionAPI,
+
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { recallSession } from "../../../benchmarks/context-recall-offline";
 import { userStartEvent } from "../../shared/__tests__/agent-start-events";
-import { RECALL_LIMITS, recallSaved, recallUnified, registerRecallPrefetch } from "../recall";
+import { RECALL_LIMITS, recallSaved, recallUnified, createRecallPrefetch } from "../recall";
 
 const sessions: Awaited<ReturnType<typeof recallSession>>[] = [];
 afterEach(async () => {
@@ -22,19 +20,8 @@ test("prefetch classification retains the revision header outside the matching w
   ];
   const session = await recallSession(texts.map((text) => ({ tool: "read", args: {}, text })));
   sessions.push(session);
-  type Handler = (
-    event: BeforeAgentStartEvent,
-    ctx: ExtensionContext,
-  ) => Promise<BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
   const packets: ClassifierContext[] = [];
-  // SAFETY: this registration uses only on(before_agent_start), with the handler type above.
-  registerRecallPrefetch(
-    {
-      on: (_name: string, fn: Handler) => {
-        handler = fn;
-      },
-    } as unknown as Pick<ExtensionAPI, "on">,
+  const handler = createRecallPrefetch(
     () => session.root,
     () => true,
     {
@@ -44,7 +31,6 @@ test("prefetch classification retains the revision header outside the matching w
       },
     },
   );
-  if (!handler) throw new Error("Missing prefetch handler");
   // SAFETY: injected callbacks use no other context properties.
   await handler(userStartEvent("What is the latest approved expiry_date for service ledger?"), {
     sessionManager: session.manager,

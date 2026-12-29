@@ -6,8 +6,7 @@ import {
   convertToLlm,
   type ContextUsage,
   SessionManager,
-  type BeforeAgentStartEvent,
-  type BeforeAgentStartEventResult,
+
   type ExtensionAPI,
   type ExtensionContext,
   type SessionBoundaryDraft,
@@ -19,7 +18,7 @@ import { CUSTOM_TYPE, registerContextMasking } from "../index";
 import { buildIndex } from "../artifact-index";
 import { DEFAULT_SETTINGS, MARKER, type MaskingSettings } from "../policy";
 import { ROLLING_LIMITS, type RollingClassifierRequest, type RollingClassifierResponse } from "../masking-retention";
-import { recallSaved, registerRecallPrefetch } from "../recall";
+import { recallSaved, createRecallPrefetch } from "../recall";
 import { recallableTextArchiveRecords, savedItems } from "../evidence-archive";
 import { CLASSIFIER_DEFAULTS, classifyCompaction } from "../classifier-compaction";
 import { userStartEvent } from "../../shared/__tests__/agent-start-events";
@@ -147,7 +146,7 @@ async function harness(options: {
     else if (entry.type === "custom") target.appendCustomEntry(entry.customType, entry.data);
     else throw Error("Unexpected rolling boundary draft: " + entry.type);
   }
-  async function run(entries: SessionBoundaryDraft[] = []) {
+  async function boundary(entries: SessionBoundaryDraft[] = [], canContinue = true, queued = false) {
     // The SDK projects earlier handlers’ drafts in a temporary session before invoking us.
     const header = manager.getHeader();
     if (!header) throw Error("Missing session header");
@@ -177,13 +176,22 @@ async function harness(options: {
         contextEntries: projection.entries,
         contextMessages: projection.messages,
         llmMessages: convertToLlm(projection.messages),
-        pendingMessages: [],
-        canContinue: false,
+        pendingMessages: queued ? [{ role: "user", content: "new direction", timestamp: 2 }] : [],
+        canContinue,
       },
     };
     const handler = handlers.get("turn_end");
     if (typeof handler !== "function") throw Error("Missing turn_end registration");
     return (handler as Handler)(event, ctx);
+  }
+  // Existing archive/retention scenarios use immediate mock responses. Deliver them at
+  // a separate boundary, just as a subsequent tool turn would in the live runner.
+  async function run(entries: SessionBoundaryDraft[] = []) {
+    const before = calls.length;
+    const result = await boundary(entries);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (result || calls.length === before) return result;
+    return boundary(entries, false);
   }
   function commit(result: TurnEndEventResult | undefined) {
     for (const entry of result?.entries ?? []) appendDraft(manager, entry);
@@ -195,10 +203,15 @@ async function harness(options: {
     await handler(event, ctx);
   }
   return {
-    root, artifactRoot, calls, controller, run, commit, reload,
+    root, artifactRoot, calls, controller, run, boundary, commit, reload,
     get manager() { return manager; },
     resultIds: fixture.resultIds,
-    switchSession() { manager = SessionManager.inMemory("/other"); },
+    switchSession() {
+      const header = manager.getHeader();
+      if (!header) throw Error("Missing session header");
+      // Same branch and projection, distinct session: identity alone must reject the result.
+      manager = SessionManager.inMemory("/other", undefined, [{ ...header, id: "other" }, ...manager.getBranch()]);
+    },
     setUsage(next: ContextUsage) { usage = next; },
   };
 }
@@ -310,13 +323,8 @@ async function assertRecovered(f: Awaited<ReturnType<typeof harness>>, marker: s
   expect((await recallSaved(f.manager.getBranch(), f.root, "approved audit receipt")).text).toContain(marker);
   expect([...savedItems(f.manager.getBranch())]).toEqual([...savedItems(f.manager.getBranch())]);
 
-  type Prefetch = (event: BeforeAgentStartEvent, ctx: ExtensionContext) => Promise<BeforeAgentStartEventResult | undefined>;
-  let prefetch: unknown;
-  registerRecallPrefetch({
-    on: (_name: string, callback: unknown) => { prefetch = callback; return () => { prefetch = undefined; }; },
-  } satisfies Pick<ExtensionAPI, "on">, () => f.root, () => true, { classifier: approveEveryCandidate });
-  if (typeof prefetch !== "function") throw Error("Missing prefetch registration");
-  const prefetched = await (prefetch as Prefetch)(
+  const prefetch = createRecallPrefetch(() => f.root, () => true, { classifier: approveEveryCandidate });
+  const prefetched = await prefetch(
     userStartEvent("What was the approved audit receipt?"),
     { sessionManager: f.manager } as unknown as ExtensionContext,
   );
@@ -501,9 +509,48 @@ test("archive failures retain unassessed originals", async () => {
   expect(await stat(f.artifactRoot).then(info => info.isFile())).toBe(true);
 });
 
-test("the overall deadline settles a classifier that ignores its signal", async () => {
-  const f = await harness({ deadlineMs: 5, classify: () => new Promise(() => {}) });
-  expect(await f.run()).toBeUndefined();
+test("a hung classifier never stalls the boundary and is cancelled at its deadline", async () => {
+  const started = deferred<AbortSignal>();
+  const f = await harness({ deadlineMs: 100, classify: (_ctx, _request, signal) => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  } });
+  expect(await f.boundary()).toBeUndefined();
+  const signal = await started.promise;
+  expect(signal.aborted).toBe(false);
+  await Bun.sleep(125);
+  expect(signal.aborted).toBe(true);
+  expect(await f.boundary([], false)).toBeUndefined();
+});
+
+test("inference proceeds while classification runs and only a later turn commits the decision", async () => {
+  const started = deferred<RollingClassifierRequest>();
+  const completed = deferred<RollingClassifierResponse>();
+  const f = await harness({ classify: (_ctx, request) => {
+    started.resolve(request);
+    return completed.promise;
+  } });
+  expect(await f.boundary()).toBeUndefined();
+  expect(await f.boundary()).toBeUndefined();
+  const request = await started.promise;
+  expect(f.calls).toHaveLength(1);
+  completed.resolve(response(request));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const assistant = f.manager.getBranch().find(e => e.type === "message" && e.message.role === "assistant");
+  if (assistant?.type !== "message" || assistant.message.role !== "assistant") throw Error("Missing assistant");
+  f.manager.appendMessage({ ...assistant.message, content: [{ type: "text", text: "continuing" }], stopReason: "stop" });
+  const result = await f.boundary([], false);
+  expect(edits(result)).toHaveLength(1);
+  expect(f.calls).toHaveLength(1);
+});
+
+test("queued input discards ready decisions without starting another batch", async () => {
+  const f = await harness();
+  expect(await f.boundary()).toBeUndefined();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(await f.boundary([], true, true)).toBeUndefined();
+  expect(await f.boundary([], false)).toBeUndefined();
+  expect(f.calls).toHaveLength(1);
 });
 
 for (const mutation of ["leaf", "session", "reload", "abort", "projection"] as const) {
@@ -514,7 +561,7 @@ for (const mutation of ["leaf", "session", "reload", "abort", "projection"] as c
       started.resolve(request);
       return completed.promise;
     } });
-    const pending = f.run();
+    expect(await f.boundary()).toBeUndefined();
     const request = await started.promise;
     if (mutation === "leaf") f.manager.appendMessage({ role: "user", content: "Changed direction", timestamp: 1 });
     if (mutation === "session") f.switchSession();
@@ -527,7 +574,8 @@ for (const mutation of ["leaf", "session", "reload", "abort", "projection"] as c
       edit.replacement = { content: [{ type: "text", text: body + "changed\n" }] };
     }
     completed.resolve(response(request));
-    expect(await pending).toBeUndefined();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(await f.boundary([], false)).toBeUndefined();
   });
 }
 

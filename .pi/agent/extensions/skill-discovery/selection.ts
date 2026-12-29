@@ -13,6 +13,7 @@ import {
   type ClassifierRegistry,
   requestClassifier,
 } from "../../lib/classifier";
+import { type EvaluateAdvisory, isAcknowledgement, withinAdvisoryBudget } from "../shared/prompt-advisory";
 import { fullSkillCatalog } from "../shared/skill-prompt";
 import { configuredSkillVisibility } from "../shared/skill-visibility";
 import {
@@ -407,7 +408,7 @@ interface SkillSelectionExtensionDependencies {
 
 export function createSkillSelectionExtension(
   dependencies: SkillSelectionExtensionDependencies = {},
-): (pi: ExtensionAPI) => void {
+): (pi: ExtensionAPI) => EvaluateAdvisory {
   const selectSkillsDetailed =
     dependencies.selectSkillsDetailed ?? selectSkillsWithClassifierDetailed;
   const getConfig = dependencies.getConfig ?? configuredSkillSelection;
@@ -459,16 +460,19 @@ export function createSkillSelectionExtension(
       },
     });
 
-    pi.on("before_agent_start", async (event: BeforeAgentStartEvent, context) => {
+    return async (event: BeforeAgentStartEvent, context, runSignal = context.signal) => {
       reset();
       const eventCount = status.eventCount + 1;
       const skip = (reason: string, enabled = status.enabled) => {
         status = { enabled, eventCount, state: "skipped", reason, fetchAttempted: false };
+        return undefined;
       };
 
       // Custom-message starts have no user goal for skill selection.
       if ("messageType" in event && event.messageType === "custom") return skip("custom-message");
       if (event.images !== undefined && event.images.length > 0) return skip("images");
+      if (isAcknowledgement(event.prompt)) return skip("acknowledgement");
+      const startedAt = now();
       if (isExplicitSkillInvocation(event.prompt)) return skip("explicit-skill");
       if (event.systemPrompt.includes(SKILL_RECOMMENDATIONS_START)) {
         return skip("recommendation-marker");
@@ -514,7 +518,6 @@ export function createSkillSelectionExtension(
       // Session replacement or a newer request must invalidate even classifiers that ignore abort.
       const isCurrent = () => request === controller;
 
-      const startedAt = now();
       let fetchAttempted = false;
       status = {
         enabled: true,
@@ -524,27 +527,24 @@ export function createSkillSelectionExtension(
         fetchAttempted,
       };
       try {
-        const selectionOptions: SkillSelectionRequestOptions = {
-          modelRegistry: context.modelRegistry,
-          ...(dependencies.fetch === undefined ? {} : { fetch: dependencies.fetch }),
-          signal: context.signal
-            ? AbortSignal.any([context.signal, controller.signal])
-            : controller.signal,
-          onFetchAttempt: () => {
-            if (!isCurrent()) return;
-            fetchAttempted = true;
-            status = { ...status, fetchAttempted: true };
-          },
-        };
-        const attempt = await selectSkillsDetailed(
-          event.prompt,
-          candidates,
-          config,
-          selectionOptions,
+        const remaining = config.timeoutMs - (now() - startedAt);
+        const attempt = await withinAdvisoryBudget(remaining, signal =>
+          selectSkillsDetailed(event.prompt, candidates, { ...config, timeoutMs: remaining }, {
+            modelRegistry: context.modelRegistry,
+            ...(dependencies.fetch === undefined ? {} : { fetch: dependencies.fetch }),
+            signal: AbortSignal.any(runSignal
+              ? [signal, runSignal, controller.signal]
+              : [signal, controller.signal]),
+            onFetchAttempt: () => {
+              if (!isCurrent()) return;
+              fetchAttempted = true;
+              status = { ...status, fetchAttempted: true };
+            },
+          }),
         );
         if (!isCurrent()) return;
         const elapsedMs = Math.max(0, now() - startedAt);
-        if (context.signal?.aborted) {
+        if (runSignal?.aborted) {
           status = {
             enabled: true,
             eventCount,
@@ -554,6 +554,10 @@ export function createSkillSelectionExtension(
             elapsedMs,
             fetchAttempted,
           };
+          return;
+        }
+        if (!attempt) {
+          status = { ...status, state: "failed", reason: "timeout", elapsedMs };
           return;
         }
         if (!attempt.ok) {
@@ -579,7 +583,9 @@ export function createSkillSelectionExtension(
         }
 
         const result = attempt.value;
-        const latestState = readSkillAdvisoryState(context.sessionManager, skills, context.cwd);
+        const latestState = result.recommendations.length === 0
+          ? branchState
+          : readSkillAdvisoryState(context.sessionManager, skills, context.cwd);
         const records = recommendationRecords(result.recommendations, candidates, skills);
         const admission = admitSkillAdvisories(records, latestState, formatSkillRecommendations);
         const reason =
@@ -602,9 +608,8 @@ export function createSkillSelectionExtension(
         if (admission.records.length === 0) return;
 
         const names = admission.records.map(({ name }) => name);
-        // The custom entry is chat-only; the returned custom message is persisted in model context.
-        pi.appendEntry(SKILL_RECOMMENDATIONS_ENTRY, { skills: names });
         return {
+          chat: { type: "custom", customType: SKILL_RECOMMENDATIONS_ENTRY, data: { skills: names } },
           message: {
             customType: SKILL_ADVISORY_MESSAGE,
             content: admission.content,
@@ -628,6 +633,6 @@ export function createSkillSelectionExtension(
       } finally {
         if (isCurrent()) request = undefined;
       }
-    });
+    };
   };
 }

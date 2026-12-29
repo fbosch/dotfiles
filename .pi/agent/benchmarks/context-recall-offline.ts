@@ -3,9 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NestedToolCalls, Usage } from "@earendil-works/pi-ai";
 import {
-  type BeforeAgentStartEvent,
-  type BeforeAgentStartEventResult,
-  type ExtensionAPI,
+
   type ExtensionContext,
   ModelRegistry,
   ModelRuntime,
@@ -17,7 +15,7 @@ import {
   type RecallClassifier,
   recallSaved,
   recallUnified,
-  registerRecallPrefetch,
+  createRecallPrefetch,
 } from "../extensions/context-masking/recall";
 import { userStartEvent } from "../extensions/shared/__tests__/agent-start-events";
 import { addClassifierUsage, requestClassifier } from "../lib/classifier";
@@ -608,20 +606,7 @@ async function runPrefetchProbes(
   probes: readonly RecallProbe[],
   classifier: RecallClassifier,
 ): Promise<PrefetchResult[]> {
-  type Handler = (
-    event: BeforeAgentStartEvent,
-    ctx: ExtensionContext,
-  ) => Promise<BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  const pi = {
-    on: (_name: string, callback: Handler) => {
-      handler = callback;
-      return () => {};
-    },
-  };
-  // SAFETY: registerRecallPrefetch subscribes exactly one before_agent_start handler via `on`.
-  registerRecallPrefetch(
-    pi as unknown as Pick<ExtensionAPI, "on">,
+  const handler = createRecallPrefetch(
     () => session.root,
     () => true,
     {
@@ -632,7 +617,7 @@ async function runPrefetchProbes(
   const ctx = { sessionManager: session.manager } as unknown as ExtensionContext;
   const prefetch: PrefetchResult[] = [];
   for (const probe of probes) {
-    if (!probe.prefetch || !handler) continue;
+    if (!probe.prefetch) continue;
     const result = await handler(userStartEvent(probe.question), ctx);
     const content = typeof result?.message?.content === "string" ? result.message.content : "";
     prefetch.push({

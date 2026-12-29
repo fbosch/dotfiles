@@ -69,11 +69,99 @@ interface Dependencies {
   deadlineMs?: number;
 }
 
+type Judgment = ReturnType<typeof planRollingJudgment>;
+
+function emptyAssessment() {
+  return {
+    failedAttempts: [] as RollingCandidate[],
+    classifierFailures: [] as ReturnType<typeof classifierFailure>[],
+    classifierDecisionCount: 0,
+    decisions: new Map<string, boolean>(),
+    usageRecords: [] as NonNullable<RollingClassifierResponse["usage"]>[],
+    usageUnavailable: false,
+    requestCount: 0,
+    requestBytes: 0,
+    classifierDurationMs: 0,
+  };
+}
+
+type Assessment = ReturnType<typeof emptyAssessment>;
+interface RollingJob {
+  sessionId: string;
+  leafId: string | null;
+  prefixLength: number;
+  digest: string;
+  signal: AbortSignal;
+  result?: Assessment;
+}
+
+interface RollingState {
+  job?: RollingJob;
+}
+
+type Projection = TurnEndEvent["context"]["contextEntries"];
+
+// Only append-only progress in the same conversation may reuse an earlier decision.
+function prefixDigest(entries: Projection, length: number) {
+  return digestText(JSON.stringify(entries.slice(0, length).map(e => [e.sourceEntry.id, e.messages])));
+}
+
+async function classifyRolling(
+  ctx: ExtensionContext,
+  batches: Judgment["batches"],
+  classify: RollingClassifier,
+  signal: AbortSignal,
+): Promise<Assessment | undefined> {
+  // Do not run even the classifier's synchronous request setup on the boundary.
+  await new Promise<void>(resolve => setImmediate(resolve));
+  if (signal.aborted) return undefined;
+  const resultData = emptyAssessment();
+  const { failedAttempts, classifierFailures, decisions, usageRecords } = resultData;
+  const endTurn = beginClassifierTurn(ctx.modelRegistry.classify, signal);
+  try {
+    for (const batch of batches) {
+      if (signal.aborted) return undefined;
+      resultData.requestCount++;
+      const recordFailure = (reason: Parameters<typeof classifierFailure>[0], error?: unknown) => {
+        failedAttempts.push(...batch.candidates);
+        classifierFailures.push(classifierFailure(reason, error, resultData.requestCount, batch.bytes, batch.candidates.length));
+      };
+      resultData.requestBytes += batch.bytes;
+      const started = performance.now();
+      try {
+        const result = await awaitWithAbort(classify(batch.request, signal), signal);
+        resultData.classifierDurationMs += performance.now() - started;
+        if (signal.aborted) return undefined;
+        if (result.usage) usageRecords.push(result.usage);
+        else resultData.usageUnavailable = true;
+        const batchDecisions = validateRollingDecisions(result, batch.candidates);
+        if (!batchDecisions) {
+          if (result.stopReason === "stop") recordFailure("invalid-verdict");
+          else if (result.stopReason === "aborted") recordFailure("aborted");
+          else recordFailure("provider-error", result.errorMessage);
+          continue;
+        }
+        resultData.classifierDecisionCount += batchDecisions.size;
+        for (const [sourceId, keep] of batchDecisions) decisions.set(sourceId, keep);
+      } catch (error) {
+        resultData.classifierDurationMs += performance.now() - started;
+        if (signal.aborted) return undefined;
+        resultData.usageUnavailable = true;
+        recordFailure("exception", error);
+      }
+    }
+  } finally {
+    endTurn?.();
+  }
+  return resultData;
+}
+
 async function rollingBoundary(
   event: TurnEndEvent,
   ctx: ExtensionContext,
   settings: MaskingSettings,
   dependencies: Dependencies,
+  state: RollingState,
   lifecycleSignal: AbortSignal,
   generationIsCurrent: () => boolean,
 ): Promise<TurnEndEventResult | undefined> {
@@ -99,7 +187,7 @@ async function rollingBoundary(
     ctx.sessionManager.getLeafId() === leafId &&
     (projectionDigest === undefined || committedDigest() === projectionDigest);
 
-  if (!isFresh(lifecycleSignal)) return undefined;
+  if (!isFresh(lifecycleSignal) || ctx.signal?.aborted) return undefined;
   const branch = ctx.sessionManager.getBranch();
   const assessed = readRollingAssessments(branch);
   const pendingKeys = readPendingMasks(branch);
@@ -125,6 +213,8 @@ async function rollingBoundary(
     classificationDue(usage, eligibleTokens, recentGrowthPerTurn(branch), heldSavings);
   const classifiable = assess ? rollingQueue(branch, candidates) : [];
   if (!ready && !classifiable.length) return undefined;
+  const job = state.job;
+  if (!ready && job && !job.result && !job.signal.aborted) return undefined;
 
   const timeout = AbortSignal.timeout(dependencies.deadlineMs ?? ROLLING_LIMITS.deadlineMs);
   const signals = [lifecycleSignal, timeout];
@@ -132,73 +222,54 @@ async function rollingBoundary(
   const signal = AbortSignal.any(signals);
   const { batches, superseded, oversizedOld, deferred } = planRollingJudgment(projection, classifiable);
   const deferredIds = new Set(deferred.map(candidate => candidate.sourceId));
-  const failedAttempts: RollingCandidate[] = [];
-  const classifierFailures: ReturnType<typeof classifierFailure>[] = [];
-  let classifierDecisionCount = 0;
-  const decisions = new Map<string, boolean>();
-  for (const candidate of [...superseded, ...oversizedOld]) decisions.set(candidate.sourceId, false);
-  const usageRecords: NonNullable<RollingClassifierResponse["usage"]>[] = [];
-  let usageUnavailable = false;
-  let requestCount = 0;
-  let requestBytes = 0;
-  let classifierDurationMs = 0;
-
-  let classify: RollingClassifier | undefined;
-  if (dependencies.classify) {
-    const injected = dependencies.classify;
-    classify = (request, requestSignal) => injected(ctx, request, requestSignal);
-  } else {
-    const model = batches.length
-      ? ctx.modelRegistry.getModelOfType("classifier", CLASSIFIER_DEFAULTS.provider, CLASSIFIER_DEFAULTS.model)
-      : undefined;
-    classify = model
-      ? (request, requestSignal) =>
-          ctx.modelRegistry.classify(model, request, { signal: requestSignal, maxRetries: 0 })
-      : undefined;
-  }
-
-  if (!classify) {
+  let assessment = emptyAssessment();
+  if (job && !ready) {
+    delete state.job;
+    const visible = projection.filter(e => e.messages.length > 0);
+    if (!job.result || job.signal.aborted || sessionId !== job.sessionId ||
+        !branch.some(entry => entry.id === job.leafId) ||
+        prefixDigest(visible, job.prefixLength) !== job.digest ||
+        visible.slice(job.prefixLength).some(e => e.messages.some(m =>
+          m.role === "user" || m.role === "compactionSummary" || m.role === "branchSummary"
+        ))) return undefined;
+    assessment = job.result;
+  } else if (batches.length) {
+    let classify: RollingClassifier | undefined;
+    if (dependencies.classify) {
+      const injected = dependencies.classify;
+      classify = (request, requestSignal) => injected(ctx, request, requestSignal);
+    } else {
+      const model = ctx.modelRegistry.getModelOfType("classifier", CLASSIFIER_DEFAULTS.provider, CLASSIFIER_DEFAULTS.model);
+      classify = model
+        ? (request, requestSignal) =>
+            ctx.modelRegistry.classify(model, request, { signal: requestSignal, maxRetries: 0 })
+        : undefined;
+    }
+    if (classify) {
+      // A final answer has no subsequent boundary in this run.
+      if (!event.context.canContinue) return undefined;
+      const visible = projection.filter(e => e.messages.length > 0);
+      const next: RollingJob = {
+        sessionId, leafId, signal, prefixLength: visible.length, digest: prefixDigest(visible, visible.length),
+      };
+      state.job = next;
+      // Only a later boundary can edit the session or archive a result.
+      void classifyRolling(ctx, batches, classify, signal).then(result => {
+        if (state.job !== next) return;
+        if (result && !signal.aborted) next.result = result;
+        else delete state.job;
+      }).catch(() => {
+        if (state.job === next) delete state.job;
+      });
+      return undefined;
+    }
     for (const batch of batches)
       for (const candidate of batch.candidates) deferredIds.add(candidate.sourceId);
-  } else {
-    const endTurn = beginClassifierTurn(ctx.modelRegistry.classify, signal);
-    try {
-      for (const batch of batches) {
-        if (!isFresh(signal)) return undefined;
-        requestCount++;
-        const recordFailure = (reason: Parameters<typeof classifierFailure>[0], error?: unknown) => {
-          failedAttempts.push(...batch.candidates);
-          classifierFailures.push(classifierFailure(reason, error, requestCount, batch.bytes, batch.candidates.length));
-        };
-        requestBytes += batch.bytes;
-        beforeAwait();
-        const started = performance.now();
-        try {
-          const result = await awaitWithAbort(classify(batch.request, signal), signal);
-          classifierDurationMs += performance.now() - started;
-          if (!isFresh(signal)) return undefined;
-          if (result.usage) usageRecords.push(result.usage);
-          else usageUnavailable = true;
-          const batchDecisions = validateRollingDecisions(result, batch.candidates);
-          if (!batchDecisions) {
-            if (result.stopReason === "stop") recordFailure("invalid-verdict");
-            else if (result.stopReason === "aborted") recordFailure("aborted");
-            else recordFailure("provider-error", result.errorMessage);
-            continue;
-          }
-          classifierDecisionCount += batchDecisions.size;
-          for (const [sourceId, keep] of batchDecisions) decisions.set(sourceId, keep);
-        } catch (error) {
-          classifierDurationMs += performance.now() - started;
-          if (!isFresh(signal)) return undefined;
-          usageUnavailable = true;
-          recordFailure("exception", error);
-        }
-      }
-    } finally {
-      endTurn?.();
-    }
   }
+  const { failedAttempts, classifierFailures, classifierDecisionCount, decisions, usageRecords,
+    usageUnavailable, requestCount, requestBytes, classifierDurationMs } = assessment;
+  for (const candidate of [...superseded, ...oversizedOld]) decisions.set(candidate.sourceId, false);
+  for (const id of decisions.keys()) deferredIds.delete(id);
   if (!isFresh(signal)) return undefined;
 
   const keptCandidates = candidates.filter((candidate) => decisions.get(candidate.sourceId) === true);
@@ -321,9 +392,11 @@ export function registerContextMasking(
 ): void {
   // Keyed by the latest compaction: the hidden set only changes when a compaction lands.
   let cached: { compactionId: string; text: string | undefined } | undefined;
+  const rolling: RollingState = {};
   let lifecycleGeneration = 0;
   let lifecycleController = new AbortController();
   const invalidateRolling = () => {
+    delete rolling.job;
     lifecycleGeneration++;
     lifecycleController.abort();
     lifecycleController = new AbortController();
@@ -332,6 +405,11 @@ export function registerContextMasking(
   pi.on("session_tree", invalidateRolling);
   pi.on("session_compact", invalidateRolling);
   pi.on("session_shutdown", invalidateRolling);
+  pi.on("session_before_compact", invalidateRolling);
+  pi.on("session_before_switch", invalidateRolling);
+  pi.on("input", invalidateRolling);
+  pi.on("before_agent_start", invalidateRolling);
+  pi.on("agent_end", invalidateRolling);
   pi.on("context", (event, ctx) => {
     const branch = ctx.sessionManager.getBranch();
     let compactionId: string | undefined;
@@ -367,16 +445,25 @@ export function registerContextMasking(
       try {
         settings = dependencies.settings(ctx);
       } catch {
+        invalidateRolling();
         return undefined;
       }
-      if (!settings.enabled) return undefined;
-      if (settings.rollingEnabled) {
+      if (!settings.enabled || !settings.rollingEnabled) {
+        if (rolling.job) invalidateRolling();
+        if (!settings.enabled) return undefined;
+      } else {
+        if (event.outcome !== "completed" || event.entries.some(entry => entry.type === "compaction") ||
+            event.context.pendingMessages.length) {
+          invalidateRolling();
+          return undefined;
+        }
         const generation = lifecycleGeneration;
         return rollingBoundary(
           event,
           ctx,
           settings,
           dependencies,
+          rolling,
           lifecycleController.signal,
           () => lifecycleGeneration === generation,
         );
@@ -446,12 +533,15 @@ export default function contextMasking(pi: ExtensionAPI): void {
   registerImageContext(pi, () => join(getAgentDir(), "cache", "context-masking"));
   registerRecall(pi);
   registerRecallActivation(pi);
-  registerRecallPrefetch(pi, undefined, (ctx) => {
+  const recallStats = registerRecallPrefetch(pi, undefined, (ctx) => {
     try {
       const settings = loadSettings(ctx);
       return settings.enabled && settings.prefetchRecall;
     } catch {
       return false;
     }
+  });
+  pi.events.on("dotfiles:advisory-status", reply => {
+    if (typeof reply === "function") reply(recallStats());
   });
 }

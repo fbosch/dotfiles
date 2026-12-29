@@ -7,6 +7,7 @@ import {
   discoveryMode,
   searchCatalog,
 } from "../../lib/discovery-ranking";
+import { registerBackgroundAdvisory } from "../shared/prompt-advisory";
 import { fullSkillCatalog } from "../shared/skill-prompt";
 import { configuredSkillVisibility } from "../shared/skill-visibility";
 import { createSkillSelectionExtension } from "./selection";
@@ -74,7 +75,15 @@ export default function skillDiscovery(
     const promptSkills = visibility.promptSkills(event.systemPromptOptions);
     if (promptSkills !== undefined) event.systemPromptOptions.skills = promptSkills;
   });
-  createSkillSelectionExtension(selectionDependencies)(pi);
+  const skillStats = registerBackgroundAdvisory(pi, createSkillSelectionExtension(selectionDependencies)(pi));
+  pi.registerCommand("advisory-status", {
+    description: "Show skill and recall delivery counts since session start or reload",
+    handler: async (_, ctx) => {
+      let recall: ReturnType<typeof skillStats> | undefined;
+      pi.events.emit("dotfiles:advisory-status", (stats: ReturnType<typeof skillStats>) => { recall = stats; });
+      ctx.ui.notify(JSON.stringify({ skills: skillStats(), recall }), "info");
+    },
+  });
 
   pi.registerTool(
     defineTool({

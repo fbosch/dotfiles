@@ -1,3 +1,6 @@
+import { writeSync } from "node:fs";
+import { type AssistantMessage, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import type {
   BeforeAgentStartEvent,
   ExtensionAPI,
@@ -11,6 +14,41 @@ export default function runtimeCheck(pi: ExtensionAPI): void {
   let options: BeforeAgentStartEvent["systemPromptOptions"] | undefined;
   let searchResult = "";
   let classifierCandidates: string[] = [];
+  const firstRequest = Promise.withResolvers<void>();
+  const evaluated = Promise.withResolvers<void>();
+  let firstHadAdvice = false;
+  pi.registerProvider("advisory-test", {
+    api: "openai-completions",
+    baseUrl: "https://fixture.invalid",
+    models: [{
+      id: "fixture", name: "Fixture", reasoning: false, input: ["text"],
+      contextWindow: 200000, maxTokens: 2000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }],
+    streamSimple(model) {
+      firstRequest.resolve();
+      const message: AssistantMessage = {
+        role: "assistant", provider: model.provider, api: model.api, model: model.id,
+        timestamp: Date.now(), stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "probe", name: "advisory_probe", arguments: {} }],
+        usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      };
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: message });
+      stream.push({ type: "done", reason: "toolUse", message });
+      return stream;
+    },
+  });
+  pi.registerTool({
+    name: "advisory_probe", label: "Probe", description: "Wait for background advice",
+    parameters: Type.Object({}),
+    async execute() {
+      await evaluated.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return { content: [{ type: "text", text: "ok" }], details: undefined };
+    },
+  });
   skillDiscovery(
     {
       ...pi,
@@ -42,7 +80,9 @@ export default function runtimeCheck(pi: ExtensionAPI): void {
         maxRecommendations: 3,
       }),
       selectSkillsDetailed: async (_prompt, candidates) => {
+        if (process.env.ADVICE_TIMING !== "early") await firstRequest.promise;
         classifierCandidates = candidates.map((skill) => skill.name);
+        evaluated.resolve();
         return {
           ok: true,
           value: {
@@ -55,6 +95,11 @@ export default function runtimeCheck(pi: ExtensionAPI): void {
     },
   );
   pi.on("before_agent_start", async (event, ctx) => {
+    // Simulate unrelated preparation that gives the classifier time to finish.
+    if (process.env.ADVICE_TIMING === "early") {
+      await evaluated.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
     if (search === undefined) throw new Error("skill_search was not registered");
     options = event.systemPromptOptions;
     searchResult = await search({
@@ -65,10 +110,17 @@ export default function runtimeCheck(pi: ExtensionAPI): void {
       },
     });
   });
+  let requests = 0;
   pi.on("context_with_system", (event, ctx) => {
+    if (++requests === 1) {
+      firstHadAdvice = event.messages.some(m => m.role === "custom" && m.customType === "skill-recommendation-advice");
+      return;
+    }
     const prompt = ctx.getSystemPrompt();
     const systems = JSON.stringify(event.messages.filter((message) => message.role === "system"));
     const report = {
+      firstHadAdvice,
+      adviceCount: event.messages.filter(m => m.role === "custom" && m.customType === "skill-recommendation-advice").length,
       coldVisible: prompt.includes("<name>xstate</name>"),
       globalColdVisible: prompt.includes("<name>global-cold</name>"),
       globalWarmVisible: prompt.includes("<name>global-warm</name>"),
@@ -104,7 +156,7 @@ export default function runtimeCheck(pi: ExtensionAPI): void {
       ),
       searchResult,
     };
-    console.log(`SKILL_RUNTIME_CHECK ${JSON.stringify(report)}`);
+    writeSync(1, `SKILL_RUNTIME_CHECK ${JSON.stringify(report)}\n`);
     process.exit(0);
   });
 }

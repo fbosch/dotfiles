@@ -3,14 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  type BeforeAgentStartEvent,
-  type BeforeAgentStartEventResult,
-  type ExtensionAPI,
+
   type ExtensionContext,
   ModelRegistry,
   ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { registerRecallPrefetch } from "../extensions/context-masking/recall";
+import { createRecallPrefetch } from "../extensions/context-masking/recall";
 import { userStartEvent } from "../extensions/shared/__tests__/agent-start-events";
 import { requestClassifier } from "../lib/classifier";
 import { compactedFactCorpus, evidencePresent } from "./context-compacted-fact-fixtures";
@@ -97,21 +95,10 @@ export async function runPrefetchRevisions(repeats: number) {
     );
     try {
       for (let iteration = 0; iteration < repeats; iteration++) {
-        type Handler = (
-          event: BeforeAgentStartEvent,
-          ctx: ExtensionContext,
-        ) => Promise<BeforeAgentStartEventResult | undefined>;
-        let handler: Handler | undefined;
         let requestBytes = 0;
         let classifierFailure: string | undefined;
         const requests: unknown[] = [];
-        // SAFETY: registerRecallPrefetch subscribes only one before_agent_start handler through on.
-        registerRecallPrefetch(
-          {
-            on: (_name: string, callback: Handler) => {
-              handler = callback;
-            },
-          } as unknown as Pick<ExtensionAPI, "on">,
+        const handler = createRecallPrefetch(
           () => session.root,
           () => true,
           {
@@ -127,7 +114,6 @@ export async function runPrefetchRevisions(repeats: number) {
             },
           },
         );
-        if (!handler) throw new Error("Missing production prefetch hook");
         // SAFETY: injected root, enablement, and classifier callbacks leave only sessionManager in use.
         const result = await handler(userStartEvent(scenario.prompt), {
           sessionManager: session.manager,

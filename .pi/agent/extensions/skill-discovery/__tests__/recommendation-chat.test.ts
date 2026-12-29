@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type BeforeAgentStartEvent,
-  type BeforeAgentStartEventResult,
+
   createEventBus,
   type EntryRenderer,
   type ExtensionAPI,
@@ -15,17 +15,8 @@ type RecommendationData = { skills: string[] };
 
 function harness(attempt: SkillSelectionAttempt) {
   const entries: { customType: string; data: unknown }[] = [];
-  let handler:
-    | ((
-        event: BeforeAgentStartEvent,
-        context: ExtensionContext,
-      ) =>
-        | Promise<BeforeAgentStartEventResult | undefined>
-        | BeforeAgentStartEventResult
-        | undefined)
-    | undefined;
   let renderer: EntryRenderer<RecommendationData> | undefined;
-  createSkillSelectionExtension({
+  const handler = createSkillSelectionExtension({
     getConfig: () => ({
       enabled: true,
       threshold: 0.72,
@@ -42,9 +33,7 @@ function harness(attempt: SkillSelectionAttempt) {
       renderer = callback;
     },
     appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }),
-    on: (_event: string, callback: typeof handler) => {
-      handler = callback;
-    },
+    on: () => {},
   } as unknown as ExtensionAPI);
   if (!handler || !renderer) throw new Error("Recommendation hooks were not registered");
   const event = {
@@ -92,9 +81,10 @@ describe("recommendation chat entries", () => {
         content: expect.stringContaining('description="Workflow"'),
       },
     });
-    expect(entries).toEqual([
-      { customType: "skill-recommendations", data: { skills: ["bun", "æøå"] } },
-    ]);
+    expect(entries).toEqual([]);
+    expect(result?.chat).toEqual({
+      type: "custom", customType: "skill-recommendations", data: { skills: ["bun", "æøå"] },
+    });
     expect(event.systemPrompt).toBe("Original instructions");
     expect(event.systemPromptOptions.sections).toEqual({});
     const component = renderer(
@@ -138,7 +128,7 @@ describe("recommendation chat entries", () => {
     "does not append chat output for no matches or failures (%#)",
     async (attempt) => {
       const { entries, handler, event, context } = harness(attempt);
-      await handler(event, context);
+      expect(await handler(event, context)).toBeUndefined();
       expect(entries).toEqual([]);
       expect(event.systemPromptOptions.sections).toEqual({});
     },

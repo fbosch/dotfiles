@@ -4,12 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   BeforeAgentStartEvent,
-  BeforeAgentStartEventResult,
-  ExtensionAPI,
+
   ExtensionContext,
   SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { RECALL_LIMITS, recallSaved, registerRecall, registerRecallPrefetch } from "../recall";
+import { RECALL_LIMITS, recallSaved, registerRecall, createRecallPrefetch } from "../recall";
 import { approveEveryCandidate, sessionWith } from "./fixtures";
 import { customStartEvent, userStartEvent } from "../../shared/__tests__/agent-start-events";
 
@@ -143,26 +142,14 @@ test("returns the matching region of an oversized line", async () => {
 
 test("prefetch adds relevant passages once, skips unrelated and custom requests, and honors disablement", async () => {
   const f = await fixture(["Archived audit receipt: audit-prefetched"]);
-  type Handler = (
-    event: BeforeAgentStartEvent,
-    ctx: ExtensionContext,
-  ) => Promise<BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  const pi = {
-    on: (_name: string, callback: Handler) => {
-      handler = callback;
-    },
-  } as unknown as Pick<ExtensionAPI, "on">;
   let enabled = true;
-  registerRecallPrefetch(
-    pi,
+  const handler = createRecallPrefetch(
     () => f.root,
     () => enabled,
     { classifier: approveEveryCandidate },
   );
   const ctx = { sessionManager: f.manager } as unknown as ExtensionContext;
   const invoke = async (event: unknown) => {
-    if (!handler) throw new Error("Missing prefetch hook");
     return handler(event as BeforeAgentStartEvent, ctx);
   };
   const message = userStartEvent("What was the archived audit receipt?");

@@ -7,7 +7,7 @@ import {
   type ExtensionContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { RECALL_LIMITS, recallSaved, recallSavedBatch, registerRecall, registerRecallPrefetch } from "../recall";
+import { RECALL_LIMITS, recallSaved, recallSavedBatch, registerRecall, createRecallPrefetch } from "../recall";
 import { approveEveryCandidate, sessionWith } from "./fixtures";
 import { customStartEvent, userStartEvent } from "../../shared/__tests__/agent-start-events";
 
@@ -162,26 +162,13 @@ test("prefetch parses ordinary Danish questions and structured question lists", 
   const f = await fixture([
     "Arkiveret audit-id: audit-æøå-314.\nGodkendte Freja rapporten.\n",
   ]);
-  type Handler = (
-    event: import("@earendil-works/pi-coding-agent").BeforeAgentStartEvent,
-    ctx: ExtensionContext,
-  ) => Promise<import("@earendil-works/pi-coding-agent").BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  registerRecallPrefetch(
-    {
-      on: (_name: string, callback: Handler) => {
-        handler = callback;
-      },
-    } as unknown as Pick<ExtensionAPI, "on">,
+  const handler = createRecallPrefetch(
     () => f.root,
     () => true,
     { classifier: approveEveryCandidate },
   );
   const ctx = { sessionManager: f.manager } as unknown as ExtensionContext;
-  const invoke = async (event: Parameters<Handler>[0]) => {
-    if (!handler) throw new Error("Missing recall prefetch hook");
-    return handler(event, ctx);
-  };
+  const invoke = (event: Parameters<typeof handler>[0]) => handler(event, ctx);
 
   expect(await invoke(customStartEvent())).toBeUndefined();
   for (const prompt of [
@@ -209,11 +196,7 @@ test("batch queries share corpus reads beyond the former byte budget", async () 
 
 test("batched prefetch does not let a strong question admit weak matches for another", async () => {
   const f = await fixture(["Archived audit receipt: audit-prefetched", "mango weak-only-marker"]);
-  type Handler = (event: import("@earendil-works/pi-coding-agent").BeforeAgentStartEvent,
-    ctx: ExtensionContext) => Promise<import("@earendil-works/pi-coding-agent").BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  registerRecallPrefetch({ on: (_name: string, fn: Handler) => { handler = fn; } } as unknown as Pick<ExtensionAPI, "on">, () => f.root, () => true, { classifier: approveEveryCandidate });
-  if (!handler) throw Error("Missing prefetch hook");
+  const handler = createRecallPrefetch(() => f.root, () => true, { classifier: approveEveryCandidate });
   const result = await handler(userStartEvent("What was the archived audit receipt? Which mango orchard was selected?"),
     { sessionManager: f.manager } as unknown as ExtensionContext);
   expect(result?.message?.content).toContain("audit-prefetched");
@@ -231,11 +214,7 @@ test("equal-scoring passages rank the newer saved revision first", async () => {
 
 test("prefetch covers questions beyond the tool's eight-query batch within one output budget", async () => {
   const f = await fixture(Array.from({ length: 12 }, (_, index) => `Archived marker${index} value: fact-${index}\n`));
-  type Handler = (event: import("@earendil-works/pi-coding-agent").BeforeAgentStartEvent,
-    ctx: ExtensionContext) => Promise<import("@earendil-works/pi-coding-agent").BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  registerRecallPrefetch({ on: (_name: string, fn: Handler) => { handler = fn; } } as unknown as Pick<ExtensionAPI, "on">, () => f.root, () => true, { classifier: approveEveryCandidate });
-  if (!handler) throw Error("Missing prefetch hook");
+  const handler = createRecallPrefetch(() => f.root, () => true, { classifier: approveEveryCandidate });
   const prompt = Array.from({ length: 12 }, (_, index) => `What was the archived marker${index} value?`).join(" ");
   const result = await handler(userStartEvent(prompt), { sessionManager: f.manager } as unknown as ExtensionContext);
   const content = result?.message?.content;

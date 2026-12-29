@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const pi = Bun.which("pi");
-test.skipIf(pi === null)(
-  "installed Pi advertises only explicit warm skills while retaining search and recommendations",
+for (const timing of ["early", "late"]) test.skipIf(pi === null)(
+  `installed Pi keeps warm skills and search with ${timing} recommendations`,
   () => {
     const root = mkdtempSync(join(tmpdir(), "pi-skill-runtime-"));
     try {
@@ -43,9 +43,9 @@ test.skipIf(pi === null)(
           "--no-themes",
           "--offline",
           "--provider",
-          "openai",
+          "advisory-test",
           "--model",
-          "gpt-4o",
+          "fixture",
           "--api-key",
           "runtime-fixture-not-a-real-key",
           "-e",
@@ -55,7 +55,7 @@ test.skipIf(pi === null)(
         ],
         {
           cwd: project,
-          env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+          env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, ADVICE_TIMING: timing },
           encoding: "utf8",
           timeout: 30000,
         },
@@ -72,6 +72,8 @@ test.skipIf(pi === null)(
       expect(report.structuredGlobalColdVisible).toBe(false);
       expect(report.structuredWarmVisible).toBe(true);
       expect(report.optionsColdVisible).toBe(false);
+      expect(report.firstHadAdvice).toBe(timing === "early");
+      expect(report.adviceCount).toBe(1);
       expect(report.classifierCandidates).toContain("xstate");
       expect(report.classifierCandidates).toContain("global-cold");
       expect(report.classifierCandidates).not.toContain("explicit-only");

@@ -46,7 +46,7 @@ function harness() {
     sessionManager: SessionManager.inMemory(),
     ui: { notify: (message: string) => notifications.push(message) },
   } as unknown as ExtensionContext;
-  createSkillSelectionExtension({
+  const evaluate = createSkillSelectionExtension({
     getConfig: () => ({ ...DEFAULT_SKILL_SELECTION_CONFIG, enabled: true }),
     getVisibility: (_context, skills, prompt) => resolveSkillVisibility(skills, {}, {}, prompt),
     selectSkillsDetailed: (_prompt, _candidates, _config, options) =>
@@ -63,6 +63,7 @@ function harness() {
     },
     on: (name: string, handler: StartHandler) => handlers.set(name, handler),
   } as unknown as ExtensionAPI);
+  handlers.set("before_agent_start", evaluate);
   const event = userStartEvent("Use the workflow");
   event.systemPromptOptions.skills = [
     {
@@ -87,6 +88,17 @@ function harness() {
   return { emit, event, context, pending, entries, status };
 }
 
+test("standalone acknowledgements skip skill selection but follow-up requests still run", async () => {
+  const h = harness();
+  await h.emit("before_agent_start", { ...h.event, prompt: "Done!" });
+  expect(h.pending).toHaveLength(0);
+  expect(await h.status()).toMatchObject({ state: "skipped", reason: "acknowledgement" });
+  const result = h.emit("before_agent_start", { ...h.event, prompt: "Done. Check the workflow." });
+  expect(h.pending).toHaveLength(1);
+  h.pending[0]?.resolve(recommendation);
+  expect((await result)?.message).toBeDefined();
+});
+
 test.each(["session_start", "session_tree", "session_shutdown", "new-request", "custom-start"])(
   "invalidates pending input-time advice on %s",
   async (boundary) => {
@@ -108,8 +120,11 @@ test.each(["session_start", "session_tree", "session_shutdown", "new-request", "
     expect(await h.status()).toEqual(before);
     if (next) {
       h.pending[1]?.resolve(recommendation);
-      expect(await next).toMatchObject({ message: { customType: "skill-recommendation-advice" } });
-      expect(h.entries).toEqual([{ skills: ["workflow"] }]);
+      expect(await next).toMatchObject({
+        message: { customType: "skill-recommendation-advice" },
+        chat: { customType: "skill-recommendations", data: { skills: ["workflow"] } },
+      });
+      expect(h.entries).toEqual([]);
     }
   },
 );

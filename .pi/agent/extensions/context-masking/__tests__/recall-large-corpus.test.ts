@@ -1,9 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import type {
-  BeforeAgentStartEvent,
-  BeforeAgentStartEventResult,
-  ExtensionAPI,
+
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { largeRecallCorpus } from "../../../benchmarks/context-recall-large-corpus";
@@ -16,7 +14,7 @@ import {
   summarizeRecallEval,
 } from "../../../benchmarks/context-recall-offline";
 import { userStartEvent } from "../../shared/__tests__/agent-start-events";
-import { RECALL_LIMITS, recallSavedBatch, recallUnified, registerRecallPrefetch } from "../recall";
+import { RECALL_LIMITS, recallSavedBatch, recallUnified, createRecallPrefetch } from "../recall";
 import { approveEveryCandidate } from "./fixtures";
 
 const sessions: Awaited<ReturnType<typeof recallSession>>[] = [];
@@ -98,22 +96,11 @@ test("source-free batch retrieves eight old, middle, and recent facts with exact
 
 test("every one of the 1,000 facts is reachable through explicit recall and prefetch without source hints", async () => {
   const f = await setup();
-  type Handler = (
-    event: BeforeAgentStartEvent,
-    ctx: ExtensionContext,
-  ) => Promise<BeforeAgentStartEventResult | undefined>;
-  let handler: Handler | undefined;
-  registerRecallPrefetch(
-    {
-      on: (_name: string, callback: Handler) => {
-        handler = callback;
-      },
-    } as unknown as Pick<ExtensionAPI, "on">,
+  const handler = createRecallPrefetch(
     () => f.root,
     () => true,
     { classifier: approveEveryCandidate },
   );
-  if (!handler) throw new Error("Missing prefetch hook");
   const ctx = { sessionManager: f.manager } as unknown as ExtensionContext;
   const branch = f.manager.getBranch();
   for (let start = 0; start < f.facts.length; start += 8) {
