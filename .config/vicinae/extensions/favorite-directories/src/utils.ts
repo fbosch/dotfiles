@@ -1,11 +1,15 @@
-import { exec } from "node:child_process";
+import { exec, spawn } from "node:child_process";
+import { once } from "node:events";
+import { promisify } from "node:util";
 import {
 	closeMainWindow,
 	getPreferenceValues,
 	showToast,
 	Toast,
 } from "@vicinae/api";
-import { detectFileManager, expandPath } from "./filesystem";
+import { detectFileManager, expandPath, isDirectory } from "./filesystem";
+
+const execAsync = promisify(exec);
 
 interface Preferences {
 	fileManager: string;
@@ -40,25 +44,16 @@ export async function openDirectory(path: string): Promise<void> {
 			fileManager = preferredFileManager;
 		}
 
-		// Close window immediately for faster perceived performance
-		await closeMainWindow();
-
-		// Open directory asynchronously (fire and forget)
-		// Use --existing-window for nemo to reuse existing instance (much faster)
-		const command =
+		const args =
 			fileManager === "nemo"
-				? `${fileManager} --existing-window "${expandedPath}"`
-				: `${fileManager} "${expandedPath}"`;
+				? ["--existing-window", expandedPath]
+				: [expandedPath];
 
-		exec(command, (error) => {
-			if (error) {
-				showToast({
-					style: Toast.Style.Failure,
-					title: "Failed to open directory",
-					message: error.message,
-				});
-			}
-		});
+		// Inherited extension pipes can close and cause SIGPIPE in apps launched by Nemo.
+		const child = spawn(fileManager, args, { detached: true, stdio: "ignore" });
+		await once(child, "spawn");
+		child.unref();
+		await closeMainWindow();
 	} catch (error) {
 		await showToast({
 			style: Toast.Style.Failure,
