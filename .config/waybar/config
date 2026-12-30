@@ -195,6 +195,7 @@
    },
 
   "clock": {
+    "timezone": "Europe/Copenhagen",
     "format": "{:>%H:%M\n %d/%m/%Y}",
     "interval": 1,
     "align": 1,
