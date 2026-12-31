@@ -28,20 +28,22 @@ Run `/reload` to load extension changes. `/classifier-status` reports the latest
 
 ## Shared classifier gateway routing
 
-Configure provider preferences in global `~/.pi/agent/settings.json`. The first provider is preferred; the gateway makes at most one fallback attempt in the configured order. Each attempt uses its provider's registry credentials and adapter. The first attempt receives roughly half the caller's total deadline when a fallback is configured; fallback work never extends that deadline. Valid `Retry-After` responses cool down that provider while other configured providers remain eligible.
+Configure provider preferences in global `~/.pi/agent/settings.json`. The requester tries compatible models in order within one deadline. When several qualify, the first gets up to half the budget. A later model can use the remaining time. An HTTP 429 with a positive `Retry-After` pauses all models on that provider for this requester.
 
 ```json
 {
   "classifier": {
     "providers": [
       { "provider": "openrouter", "model": "typesafe/jev-1.16" },
-      { "provider": "openrouter", "model": "openai/gpt-6-luna-decisions" }
+      { "provider": "openrouter", "model": "typesafe/jev-1.14" },
+      { "provider": "openrouter", "model": "openai/gpt-6-luna-decisions" },
+      { "provider": "openrouter", "model": "microsoft/microsoft-decision-1" }
     ]
   }
 }
 ```
 
-If `classifier.providers` is absent, the requester uses the list above. Both models accept text and images. Each entry names a registered classifier model; its native adapter handles the wire model ID. Missing or incompatible models are skipped. Malformed preference lists fail closed before auth or network access. Project settings do not override these global provider preferences.
+If `classifier.providers` is absent, the requester uses the list above. The default image route excludes Microsoft Decision 1 because it accepts text only. Missing or incompatible models are skipped. Malformed preference lists fail closed before auth or network access. Project settings do not override these global provider preferences.
 
 Automatic recommendations are enabled in this repository's global settings, but disabled by default in the extension. Configure them through `settings.json` or a trusted project settings file:
 

@@ -98,7 +98,7 @@ test("OpenRouter images use documented multimodal state while native auth, mappi
   });
 });
 
-test("Jev 1.16 image rejection falls back to Luna without changing image payloads", async () => {
+test("Jev 1.16 image rejection falls back to Jev 1.14 without changing image payloads", async () => {
   const attempts: string[] = [];
   const images = input.images;
   if (!images) throw new Error("Missing image fixture");
@@ -120,7 +120,7 @@ test("Jev 1.16 image rejection falls back to Luna without changing image payload
     },
   });
   expect(result).toMatchObject({ ok: true, value: { answers: { clean: { probability: 0.9 } } } });
-  expect(attempts).toEqual(["typesafe/jev-1.16", "openai/gpt-6-luna-decisions"]);
+  expect(attempts).toEqual(["typesafe/jev-1.16", "typesafe/jev-1.14"]);
 });
 
 test("native classifier gate bridges images once and blocks disabled requests before transport", async () => {

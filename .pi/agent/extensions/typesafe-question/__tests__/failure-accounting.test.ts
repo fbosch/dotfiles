@@ -59,10 +59,10 @@ test("returns sanitized terminal tool errors with all billed classifier usage", 
     } as ExtensionAPI);
     if (!execute) throw new Error("typesafe_question was not registered");
     const result = await execute();
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(4);
     expect(result).toMatchObject({
       isError: true,
-      usage: { input: 34, output: 6, totalTokens: 40, cost: { total: 4 } },
+      usage: { input: 68, output: 12, totalTokens: 80, cost: { total: 8 } },
       details: { answers: {}, failure: "Classifier request failed (auth: classifier-unavailable)" },
     });
     expect(JSON.stringify(result)).not.toContain("secret billed provider response");

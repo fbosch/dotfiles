@@ -17,6 +17,7 @@
     "benchmark:toon": "bun benchmarks/toon-heuristic.ts",
     "benchmark:skill-selection": "bun benchmarks/skill-selection-offline.ts",
     "benchmark:advisory-pairs": "bun benchmarks/advisory-pairs.ts",
+    "benchmark:classifier-agreement": "bun benchmarks/classifier-agreement.ts",
     "benchmark:context-baseline": "bun benchmarks/context-baseline.ts",
     "benchmark:context-masking": "bun benchmarks/context-masking-replay.ts",
     "benchmark:context-masking-recall": "bun benchmarks/context-masking-recall-probe.ts",

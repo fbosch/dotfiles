@@ -36,6 +36,8 @@ test("session gate protects explicit tools and native calls, refreshes cwd, and 
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
   const tools: Parameters<ExtensionAPI["registerTool"]>[0][] = [];
   const pi = {
+    getAllTools: () => tools,
+    getPendingNamespaces: () => [],
     on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => void) => {
       handlers.set(event, handler);
     },
@@ -51,7 +53,7 @@ test("session gate protects explicit tools and native calls, refreshes cwd, and 
       modelRegistry: registry,
       isProjectTrusted: () => true,
       tools: [],
-      sessionManager: { getBranch: () => [] },
+      sessionManager: { getBranch: () => [], getSessionId: () => "classifier-policy-test" },
     }) as unknown as ExtensionToolContext;
   const input = {
     state: {},
@@ -66,7 +68,8 @@ test("session gate protects explicit tools and native calls, refreshes cwd, and 
   try {
     classifierPolicyExtension(pi);
     typesafeQuestionExtension(pi);
-    createCodemodeExtension()(pi);
+    // Only the policy owns the simulated lifecycle; keep codemode's prompt hooks separate.
+    createCodemodeExtension()({ ...pi, on: () => () => {} });
     handlers.get("session_start")?.({}, context(blockedCwd));
     const question = tools.find((tool) => tool.name === "typesafe_question");
     if (!question) throw new Error("Missing explicit question tool");

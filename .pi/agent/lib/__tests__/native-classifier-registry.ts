@@ -32,11 +32,26 @@ export async function createNativeClassifierRegistry(): Promise<ModelRegistry> {
       },
       {
         ...template,
+        id: "typesafe/jev-1.14",
+        name: "Jev 1.14",
+        input: ["text", "image"],
+        cost: { input: 0.042, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 262_144,
+      },
+      {
+        ...template,
         id: "openai/gpt-6-luna-decisions",
         name: "Luna Decisions",
         input: ["text", "image"],
         cost: { input: 0.1, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 1_050_000,
+      },
+      {
+        ...template,
+        id: "microsoft/microsoft-decision-1",
+        name: "Microsoft Decision 1",
+        input: ["text"],
+        contextWindow: 32_768,
       },
     ],
   });

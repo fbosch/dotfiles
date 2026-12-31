@@ -85,7 +85,7 @@ function observeRegistry(
 }
 
 describe("requestClassifier", () => {
-  test("falls back from Jev 1.16 to Luna through native adapters", async () => {
+  test("falls back from Jev 1.16 to Jev 1.14 through native adapters", async () => {
     const observations: Observations = { lookups: [], maxRetries: [] };
     const registry = observeRegistry(await createNativeClassifierRegistry(), observations);
     let fetchCalls = 0;
@@ -105,7 +105,9 @@ describe("requestClassifier", () => {
     });
     expect(observations.lookups).toEqual([
       { provider: OPENROUTER_PROVIDER_ID, id: "typesafe/jev-1.16" },
+      { provider: OPENROUTER_PROVIDER_ID, id: "typesafe/jev-1.14" },
       { provider: OPENROUTER_PROVIDER_ID, id: "openai/gpt-6-luna-decisions" },
+      { provider: OPENROUTER_PROVIDER_ID, id: "microsoft/microsoft-decision-1" },
     ]);
   });
 
@@ -134,7 +136,9 @@ describe("requestClassifier", () => {
     });
     expect(loadClassifierPreferences(testAgentDirectory)).toEqual([
       { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.16" },
+      { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.14" },
       { provider: OPENROUTER_PROVIDER_ID, model: "openai/gpt-6-luna-decisions" },
+      { provider: OPENROUTER_PROVIDER_ID, model: "microsoft/microsoft-decision-1" },
     ]);
   });
 

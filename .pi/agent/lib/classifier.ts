@@ -77,9 +77,14 @@ export interface ClassifierOptions {
   settingsContext?: ClassifierSettingsContext;
 }
 
-const DEFAULT_PROVIDERS = [
+const DEFAULT_IMAGE_PROVIDERS = [
   { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.16" },
+  { provider: OPENROUTER_PROVIDER_ID, model: "typesafe/jev-1.14" },
   { provider: OPENROUTER_PROVIDER_ID, model: "openai/gpt-6-luna-decisions" },
+] as const;
+const DEFAULT_PROVIDERS = [
+  ...DEFAULT_IMAGE_PROVIDERS,
+  { provider: OPENROUTER_PROVIDER_ID, model: "microsoft/microsoft-decision-1" },
 ] as const;
 type Preference = { provider: ClassifierProviderId; model: string };
 type ClassifierInputType = "text" | "image";
@@ -116,7 +121,7 @@ export function resolveClassifierPreferences(
     classifier?.providers === undefined ? DEFAULT_PROVIDERS : classifier.providers,
   );
   const imageProviders = parsePreferences(
-    classifier?.imageProviders === undefined ? DEFAULT_PROVIDERS : classifier.imageProviders,
+    classifier?.imageProviders === undefined ? DEFAULT_IMAGE_PROVIDERS : classifier.imageProviders,
   );
   if (!providers || !imageProviders) return undefined;
   return inputType === "image" ? imageProviders : providers;

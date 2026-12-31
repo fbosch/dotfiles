@@ -223,8 +223,7 @@ test("auth failures do not expose response bodies or grant an allowance", async 
     diagnostic: true,
     grantedTurns: 0,
   });
-  expect(calls).toBeGreaterThan(0);
-  expect(calls).toBeLessThanOrEqual(2);
+  expect(calls).toBe(4);
   expect(JSON.stringify(budget.snapshot())).not.toContain(canary);
 });
 

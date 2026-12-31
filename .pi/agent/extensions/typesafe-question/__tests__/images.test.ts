@@ -44,7 +44,7 @@ test("typesafe_question exposes image blocks and forwards them to the native ima
     {
       findOfType: (_type, provider, id) => {
         expect(provider).toBe("openrouter");
-        expect(["typesafe/jev-1.16", "openai/gpt-6-luna-decisions"]).toContain(id);
+        expect(["typesafe/jev-1.16", "typesafe/jev-1.14", "openai/gpt-6-luna-decisions"]).toContain(id);
         return id === model.id ? model : undefined;
       },
       classify: async (selected, request) => {

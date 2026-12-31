@@ -140,13 +140,25 @@
       },
       {
         "provider": "openrouter",
+        "model": "typesafe/jev-1.14"
+      },
+      {
+        "provider": "openrouter",
         "model": "openai/gpt-6-luna-decisions"
+      },
+      {
+        "provider": "openrouter",
+        "model": "microsoft/microsoft-decision-1"
       }
     ],
     "imageProviders": [
       {
         "provider": "openrouter",
         "model": "typesafe/jev-1.16"
+      },
+      {
+        "provider": "openrouter",
+        "model": "typesafe/jev-1.14"
       },
       {
         "provider": "openrouter",

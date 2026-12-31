@@ -167,6 +167,14 @@ Each prompt runs in two fresh in-memory Pi sessions in alternating order. The co
 
 The command prints one JSON line per trial and a final summary. Classifier latency runs from prompt start to the last observed classifier response. Delivery measures when the parent first sees advice in model context, so it depends on tool timing. Skill precision and recall count individual skill matches. Only the 17 independent-work and 10 direct-work cases have delegation labels. These labels measure whether suggestions match the intended task structure, not whether delegation improves actual outcomes.
 
+## Classifier agreement
+
+Run `bun run --cwd .pi/agent benchmark:classifier-agreement --classifier` in suggest mode. Append a count to limit the run. Each case sends the same synthetic combined advisory request to four hosted OpenRouter models, without fallback. A full run makes 200 calls.
+
+The benchmark compares each candidate with Jev 1.16. `both` counts prompts with the same suggest-or-stay decision and the same set of recommended skills. `specialist` compares the raw role choice even when the policy recommends staying. The summary excludes incomplete pairs and reports their count through `requested` and `complete`. Agreement measures similarity, not correctness or image quality.
+
+To check the configured fallback order, run `PI_TEST_LIVE_CLASSIFIER_FALLBACK=1 bun test lib/__tests__/classifier-fallback-live.test.ts` from `.pi/agent`. This simulates earlier failures and sends five synthetic requests to the actual fallback models.
+
 ## Browser comparison benchmark
 
 Compare direct Chrome MCP calls with deterministic `browser_*` calls and

@@ -89,7 +89,7 @@ test("registered tool resolves current attachments and delivers them to the imag
       models: [
         {
           type: "classifier",
-          id: "openai/gpt-6-luna-decisions",
+          id: "typesafe/jev-1.14",
           name: "Attachment fixture",
           api: "fixture-vision",
           input: ["text", "image"],

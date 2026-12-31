@@ -67,7 +67,7 @@ function registry(
     textModel,
     { ...textModel, provider: "vercel-ai-gateway", id: "typesafe-ai/jev" },
     imageModel,
-    { ...imageModel, id: "openai/gpt-6-luna-decisions" },
+    { ...imageModel, id: "typesafe/jev-1.14" },
   ],
   classify: ClassifierRegistry["classify"] = async (model) => success(model),
 ): ClassifierRegistry {
@@ -456,6 +456,7 @@ describe("input-aware classifier routing", () => {
   test("validates both routes, bounded preference lists, and unique provider/model pairs", () => {
     expect(resolveClassifierPreferences(undefined, "image")).toEqual([
       { provider: "openrouter", model: "typesafe/jev-1.16" },
+      { provider: "openrouter", model: "typesafe/jev-1.14" },
       { provider: "openrouter", model: "openai/gpt-6-luna-decisions" },
     ]);
     const preference = { provider: "custom", model: "vision" };
