@@ -13,7 +13,7 @@ local loader = require("plugins.loader")
 local focus_animation_config = {
 	leaf = "windowsFocus",
 	enabled = true,
-	speed = 3,
+	speed = 1.5,
 	bezier = "windowFocus",
 	style = "popin 99.77%",
 }
