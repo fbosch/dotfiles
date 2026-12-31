@@ -381,7 +381,7 @@ async function redactClassifierInput(
 ): Promise<ClassifierRequestContext> {
   assertClassifierInput(input);
   const text = redactSecretValues({ state: input.state, questions: input.questions });
-  const detector = await getClassifierSanitizer();
+  const detector = getClassifierSanitizer();
   let known: Set<string> | undefined;
   if (scan?.scope) {
     known = questionDigests.get(scan.scope) ?? new Set<string>();
@@ -389,7 +389,6 @@ async function redactClassifierInput(
   }
   const metrics = scan?.trace;
   const additions = new Set<string>();
-  let slice = performance.now();
   async function visit(value: unknown, catalog = false): Promise<unknown> {
     signal?.throwIfAborted();
     if (typeof value === "string") {
@@ -402,15 +401,8 @@ async function redactClassifierInput(
         seen.set(value, value);
         return value;
       }
-      // Detector promises can resolve in a microtask chain that starves
-      // provider timers and UI input. Yield between distinct strings.
-      if (performance.now() - slice >= 8) {
-        await new Promise<void>(resolve => setImmediate(resolve));
-        signal?.throwIfAborted();
-        slice = performance.now();
-      }
       if (metrics) metrics.stringsScanned++;
-      const { text: safe } = await detector.sanitize(value);
+      const { text: safe } = await detector.sanitize(value, signal);
       signal?.throwIfAborted();
       if (digest && safe === value) additions.add(digest);
       seen.set(value, safe);

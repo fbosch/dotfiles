@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { installClassifierGate, prepareClassifier } from "../../lib/classifier";
+import { closeClassifierSanitizer } from "../../lib/classifier-sanitizer";
 
 export default function classifierPolicyExtension(pi: ExtensionAPI): void {
   let restore: (() => void) | undefined;
@@ -29,5 +30,6 @@ export default function classifierPolicyExtension(pi: ExtensionAPI): void {
     warmup = undefined;
     restore?.();
     restore = undefined;
+    closeClassifierSanitizer();
   });
 }

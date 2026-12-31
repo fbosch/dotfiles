@@ -14,7 +14,9 @@ Use the same setting in `<project>/.pi/settings.json` to opt out for a trusted p
 
 Run `/reload` once after installing this extension. The policy re-reads settings before each request, so later switch changes need no reload. It covers the shared requester and native `modelRegistry.classify()`, including codemode `models.classify()`. Existing integrations retain their fallback or error behavior when classification is disabled. Ordinary chat-model calls are unaffected.
 
-After interactive startup, Pi prepares the local redaction detector with a fixed sample if classifier requests are enabled. This sends no provider request. A prompt submitted immediately can still pay part of the initialization cost. Noninteractive sessions load the detector on demand.
+Pi starts a reusable local worker to scan strings for sensitive data. Interactive startup warms it with a fixed sample if classification is enabled. Other sessions start it on demand. Warmup sends no provider request. A prompt submitted immediately can still pay part of the initialization cost.
+
+Pi checks secret fields before passing individual strings to the worker. Cancelling a request removes its queued scans and discards any active result. A failed worker blocks dispatch for affected requests. The next scan starts a replacement. Session shutdown stops the worker.
 
 ## Input-aware routing
 

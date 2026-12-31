@@ -64,10 +64,10 @@ test("rolling turns reuse redactions only for their own live signal", async () =
     const endCancelled = beginClassifierTurn(registry.classify, cancelled.signal);
     const scan = sanitize.getMockImplementation();
     if (!scan) throw new Error("Missing sanitizer");
-    sanitize.mockImplementationOnce(async (value) => {
+    sanitize.mockImplementationOnce(async (value, signal) => {
       cancelled.abort();
       endCancelled?.();
-      return scan.call(sanitizer, value);
+      return scan.call(sanitizer, value, signal);
     });
     await expect(run(cancelled.signal)).rejects.toThrow();
     expect(sanitize).toHaveBeenCalledTimes(4 * scans + 1);

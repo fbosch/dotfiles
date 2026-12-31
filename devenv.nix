@@ -434,7 +434,7 @@ in
     "test:pi-tool-call-guard".exec = ''
       set -euo pipefail
       cd .pi/agent
-      bun test evals/tool-call-guard extensions/tool-call-guard extensions/classifier-policy/__tests__/index.test.ts
+      bun test evals/tool-call-guard extensions/tool-call-guard extensions/classifier-policy/__tests__/index.test.ts lib/__tests__/classifier-sanitizer.test.ts
       bunx --no-install biome check extensions/tool-call-guard evals/tool-call-guard
       bun run typecheck
     '';
