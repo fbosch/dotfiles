@@ -2,15 +2,18 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
   compactDiscoveryDescription,
-  type DiscoveryMatch,
   DiscoverySearchError,
   discoveryMode,
   searchCatalog,
 } from "../../lib/discovery-ranking";
+import { installAdvisoryBatch } from "../shared/advisory-batch";
 import { registerBackgroundAdvisory } from "../shared/prompt-advisory";
 import { fullSkillCatalog } from "../shared/skill-prompt";
 import { configuredSkillVisibility } from "../shared/skill-visibility";
+import { searchSkillsBm25 } from "./ranking";
 import { createSkillSelectionExtension } from "./selection";
+
+export { searchSkillsBm25 } from "./ranking";
 
 const MAX_MATCHES = 10;
 const DEFAULT_MATCHES = 3;
@@ -19,45 +22,6 @@ export interface SearchableSkill {
   name: string;
   description: string;
   filePath: string;
-}
-
-function tokens(value: string): string[] {
-  return value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-}
-
-export function searchSkillsBm25(
-  skills: readonly SearchableSkill[],
-  query: string,
-  limit = DEFAULT_MATCHES,
-): DiscoveryMatch[] {
-  const terms = [...new Set(tokens(query))];
-  if (terms.length === 0 || skills.length === 0) return [];
-  const documents = skills.map((skill) => [
-    ...tokens(skill.name),
-    ...tokens(skill.description),
-    ...tokens(skill.description),
-  ]);
-  const averageLength =
-    documents.reduce((sum, document) => sum + document.length, 0) / documents.length;
-  return skills
-    .map((skill, index) => {
-      const document = documents[index] ?? [];
-      const score = terms.reduce((total, term) => {
-        const frequency = document.filter((word) => word === term).length;
-        if (frequency === 0) return total;
-        const containing = documents.filter((words) => words.includes(term)).length;
-        const idf = Math.log(1 + (documents.length - containing + 0.5) / (containing + 0.5));
-        return (
-          total +
-          (idf * frequency * 2.5) /
-            (frequency + 1.5 * (0.25 + (0.75 * document.length) / averageLength))
-        );
-      }, 0);
-      return { name: skill.name, score };
-    })
-    .filter((match) => match.score > 0)
-    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name))
-    .slice(0, limit);
 }
 
 export default function skillDiscovery(
@@ -75,13 +39,17 @@ export default function skillDiscovery(
     const promptSkills = visibility.promptSkills(event.systemPromptOptions);
     if (promptSkills !== undefined) event.systemPromptOptions.skills = promptSkills;
   });
+  const classifierStats = installAdvisoryBatch(pi);
   const skillStats = registerBackgroundAdvisory(pi, createSkillSelectionExtension(selectionDependencies)(pi));
   pi.registerCommand("advisory-status", {
-    description: "Show skill and recall delivery counts since session start or reload",
+    description: "Show skill and routing requests, latency, usage, and advisory delivery counts",
     handler: async (_, ctx) => {
       let recall: ReturnType<typeof skillStats> | undefined;
       pi.events.emit("dotfiles:advisory-status", (stats: ReturnType<typeof skillStats>) => { recall = stats; });
-      ctx.ui.notify(JSON.stringify({ skills: skillStats(), recall }), "info");
+      const status = { skills: skillStats(), recall, classifier: classifierStats() };
+      pi.events.emit("dotfiles:skill-selection-status", status);
+      pi.events.emit("dotfiles:routing-status", status);
+      ctx.ui.notify(JSON.stringify(status), "info");
     },
   });
 

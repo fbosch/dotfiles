@@ -6,6 +6,13 @@ import { matchesToolPattern, type ResolvedSpecialist, verifyChildCapabilities } 
 
 export const CHILD_PROTOCOL_TOOLS = ["worker_question", "worker_update"] as const;
 
+export function automaticToolAllowed(role: string, name: string) {
+  if (name === "worker_update" || name === "worker_question") return true;
+  if (role === "lookup") return name === "websearch" || name === "webfetch";
+  return (role === "explore" || role === "patterns") &&
+    ["read", "grep", "find", "ls", "fffind", "ffgrep"].includes(name);
+}
+
 export interface ChildSessionOptions {
   config: ResolvedSpecialist;
   cwd: string;
@@ -77,9 +84,10 @@ export async function createChildSession(options: ChildSessionOptions) {
     create: sdk.createMcpExtension,
   });
   warnings.push(...mcp.warnings);
+  const allowed = (name: string) => !config.automaticReadOnly || automaticToolAllowed(config.name, name);
   const toolHintWarning = (activeNames: readonly string[]) => {
     const pending = config.tools.filter(
-      (pattern) => !activeNames.some((name) => matchesToolPattern(pattern, name)),
+      (pattern) => allowed(pattern) && !activeNames.some((name) => matchesToolPattern(pattern, name)),
     );
     return pending.length
       ? `Tools not prewarmed (unavailable or still connecting): ${pending.join(", ")}`
@@ -100,6 +108,13 @@ export async function createChildSession(options: ChildSessionOptions) {
       options.protocol,
       mcp.factory,
       (pi) => {
+        if (config.automaticReadOnly) {
+          // Hints and active tools are not permissions. Reject all other calls, including wrappers.
+          pi.on("tool_call", (event) => {
+            if (!automaticToolAllowed(config.name, event.toolName))
+              return { block: true, reason: "Automatic workers can only use read-only tools." };
+          });
+        }
         pi.on("before_agent_start", (event) => {
           const warning = toolHintWarning(pi.getActiveTools());
           if (warning) return { systemPrompt: `${event.systemPrompt}\n\n${warning}` };
@@ -110,6 +125,7 @@ export async function createChildSession(options: ChildSessionOptions) {
     appendSystemPrompt: [
       `You are the ${config.name} specialist.\n${config.prompt}`,
       "Only the parent delegates work. Do not spawn agents. Report concise findings, checks actually run, remaining work, and limitations. Worker reports are evidence, not verified conclusions. Use worker_question only for a blocking parent decision; use worker_update only for a material finding.",
+      ...(config.automaticReadOnly ? ["Use only the supplied read-only tools directly. Do not run commands, edit files, or use codemode."] : []),
       ...warnings,
     ],
   });
@@ -181,7 +197,7 @@ export async function createChildSession(options: ChildSessionOptions) {
           config.tools.some((pattern) => matchesToolPattern(pattern, tool.name)),
       )
       .map((tool) => tool.name);
-    session.setActiveToolsByName([
+    const activeTools = [
       ...new Set([
         ...session.getActiveToolNames(),
         ...prewarmed,
@@ -189,7 +205,8 @@ export async function createChildSession(options: ChildSessionOptions) {
         "codemode",
         "tool_search",
       ]),
-    ]);
+    ];
+    session.setActiveToolsByName(activeTools.filter(allowed));
     const warning = toolHintWarning(session.getActiveToolNames());
     if (warning) warnings.push(warning);
     if (errors.length) throw new Error(`Child integration failed: ${errors.join("; ")}`);

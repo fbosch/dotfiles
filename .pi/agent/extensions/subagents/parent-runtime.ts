@@ -1,4 +1,5 @@
 import { match } from "ts-pattern";
+import { isAutomaticRole } from "../agent-routing/policy";
 import { assignmentPrompt, parentNarrative } from "./context";
 import { type WorkerDelivery, workerStatus } from "./delivery";
 import type { AssignmentOverrides, ResolvedSpecialist } from "./specialist";
@@ -35,11 +36,28 @@ export class ParentRuntime {
   constructor(
     readonly delivery: WorkerDelivery,
     private readonly context: {
-      resolve: (name: string, overrides: AssignmentOverrides) => Promise<ResolvedSpecialist>;
+      resolve: (name: string, overrides: AssignmentOverrides, globalOnly?: boolean) => Promise<ResolvedSpecialist>;
       messages: () => readonly unknown[];
     },
   ) {}
 
+  hasActiveWorkers() {
+    return this.delivery.owner.listStatus().some(({ status }) =>
+      ["queued", "running", "waiting-question", "stopping", "cleanup-unknown"].includes(status));
+  }
+  async launchAutomatic(specialist: string, prompt: string, current: () => boolean) {
+    if (!isAutomaticRole(specialist)) throw new Error("Unsupported automatic role");
+    // Project overrides must not change the capabilities of an unattended assignment.
+    const config = await this.context.resolve(specialist, {}, true);
+    if (!current()) return undefined;
+    const receipt = await this.delivery.launch({
+      config: { ...config, automaticReadOnly: true, mcpServers: [], skills: [] },
+      prompt: assignmentPrompt(prompt),
+      maxTurns: Math.min(6, config.maxTurns),
+    });
+    if (receipt.kind !== "launched") throw new Error("Missing background launch receipt");
+    return { kind: receipt.kind, workerId: receipt.workerId, assignmentId: receipt.assignmentId };
+  }
   async launch(
     request: ParentLaunch,
     signal?: AbortSignal,

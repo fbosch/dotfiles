@@ -101,6 +101,19 @@ function launched(result: Awaited<ReturnType<ParentRuntime["launch"]>>) {
   return result;
 }
 
+test("automatic admission checks role and freshness, then caps a read-only worker", async () => {
+  const f = await fixture();
+  await expect(f.runtime.launchAutomatic("general", "inspect", () => true)).rejects.toThrow("Unsupported");
+  expect(await f.runtime.launchAutomatic("explore", "inspect", () => false)).toBeUndefined();
+  expect(f.inputs).toHaveLength(0);
+  expect(f.runtime.hasActiveWorkers()).toBe(false);
+  const result = await f.runtime.launchAutomatic("patterns", "inspect", () => true);
+  expect(result?.kind).toBe("launched");
+  expect(f.runtime.hasActiveWorkers()).toBe(true);
+  expect(f.inputs[0]).toMatchObject({
+    turnBudget: 6, config: { automaticReadOnly: true, name: "patterns", mcpServers: [], skills: [] },
+  });
+});
 test("transcript inspection forwards the within-entry continuation cursor", async () => {
   const f = await fixture();
   const receipt = launched(await f.runtime.launch({ specialist: "fixture", prompt: "Inspect" }));

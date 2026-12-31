@@ -383,7 +383,7 @@ in
     "test:pi-subagents".exec = ''
       set -euo pipefail
       cd .pi/agent
-      bun test extensions/subagents extensions/prompt-ui/__tests__/subagent-transcript-frame.test.ts
+      bun test extensions/agent-routing extensions/shared/__tests__/advisory-batch.test.ts extensions/subagents extensions/prompt-ui/__tests__/subagent-transcript-frame.test.ts
     '';
     "test:pi-subagent-budget-fixtures".exec = ''
       set -euo pipefail

@@ -14,7 +14,9 @@ import {
   requestClassifier,
 } from "../../lib/classifier";
 import { type EvaluateAdvisory, isAcknowledgement, withinAdvisoryBudget } from "../shared/prompt-advisory";
+import { advisoryRequester } from "../shared/advisory-batch";
 import { fullSkillCatalog } from "../shared/skill-prompt";
+import { shortlist } from "./ranking";
 import { configuredSkillVisibility } from "../shared/skill-visibility";
 import {
   admitSkillAdvisories,
@@ -84,6 +86,7 @@ export type SkillSelectionAttempt =
 
 export interface SkillSelectionRequestOptions {
   readonly modelRegistry: ClassifierRegistry;
+  readonly request?: typeof requestClassifier;
   readonly fetch?: ClassifierFetch;
   readonly signal?: AbortSignal;
   readonly onFetchAttempt?: () => void;
@@ -282,7 +285,7 @@ export async function selectSkillsWithClassifierDetailed(
     };
   }
 
-  const classifier = await requestClassifier(options.modelRegistry, request, {
+  const classifier = await (options.request ?? requestClassifier)(options.modelRegistry, request, {
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.onFetchAttempt === undefined ? {} : { onFetchAttempt: options.onFetchAttempt }),
@@ -391,6 +394,7 @@ export interface SkillSelectionStatus {
   readonly state: "idle" | "skipped" | "evaluating" | "completed" | "failed" | "cancelled";
   readonly reason?: string;
   readonly candidateCount?: number;
+  readonly recommended?: string[];
   readonly elapsedMs?: number;
   readonly fetchAttempted: boolean;
   readonly failureProvider?: ClassifierFailure["provider"];
@@ -427,9 +431,18 @@ export function createSkillSelectionExtension(
       request?.abort();
       request = undefined;
     };
-    pi.on("session_start", reset);
+    pi.on("session_start", () => {
+      reset();
+      status = { enabled: false, state: "idle", eventCount: 0, fetchAttempted: false };
+    });
     pi.on("session_tree", reset);
-    pi.on("session_shutdown", reset);
+    const unsubscribe = pi.events.on("dotfiles:skill-selection-status", data => {
+      if (data && typeof data === "object") Object.assign(data, { selection: status });
+    });
+    pi.on("session_shutdown", event => {
+      reset();
+      if (event.reason === "reload") unsubscribe();
+    });
     pi.registerEntryRenderer<{ skills: string[] }>(
       SKILL_RECOMMENDATIONS_ENTRY,
       (entry, _options, theme) => {
@@ -502,10 +515,11 @@ export function createSkillSelectionExtension(
       if (branchState.usedCharacters >= MAX_SKILL_ADVISORY_CHARS) {
         return skip("advisory-budget-exhausted", true);
       }
-      const candidates = allCandidates.filter(
+      const unread = allCandidates.filter(
         (candidate) =>
           !branchState.offered.has(candidate.name) && !branchState.read.has(candidate.name),
       );
+      const candidates = shortlist(event.prompt, unread);
       if (candidates.length === 0) return skip("no-unread-candidates", true);
       const possible = admitSkillAdvisories(
         candidateAdvisories(candidates, skills),
@@ -531,6 +545,7 @@ export function createSkillSelectionExtension(
         const attempt = await withinAdvisoryBudget(remaining, signal =>
           selectSkillsDetailed(event.prompt, candidates, { ...config, timeoutMs: remaining }, {
             modelRegistry: context.modelRegistry,
+            request: advisoryRequester(pi.events, event.systemPromptOptions, "skills"),
             ...(dependencies.fetch === undefined ? {} : { fetch: dependencies.fetch }),
             signal: AbortSignal.any(runSignal
               ? [signal, runSignal, controller.signal]
@@ -600,6 +615,7 @@ export function createSkillSelectionExtension(
           enabled: true,
           eventCount,
           state: "completed",
+          recommended: admission.records.map(({ name }) => name),
           reason,
           candidateCount: candidates.length,
           elapsedMs,

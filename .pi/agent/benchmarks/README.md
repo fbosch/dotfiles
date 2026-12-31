@@ -159,6 +159,14 @@ Run `bun run --cwd .pi/agent benchmark:skill-selection --classifier` for hosted 
 
 A persistent or non-retryable failure stops the current run. Compare mode does not start its next timeout budget after an incomplete run. The output is saved as `complete: false`, with not-attempted cases and per-attempt timing and failure metadata. Retry waits are excluded from model latency. The default lexical benchmark remains offline and makes no hosted calls.
 
+## Paired advisory benchmark
+
+Run `bun run --cwd .pi/agent benchmark:advisory-pairs --classifier` with agent routing in `suggest` mode. This sends synthetic prompts, the ten-skill fixture catalog and local specialist descriptions to the configured classifier. A full run makes one warmup request, then 150 logical requests for 50 pairs. Provider fallback can add attempts. Append `0 2` to run just the first two pairs without warmup.
+
+Each prompt runs in two fresh in-memory Pi sessions in alternating order. The control isolates the routing event bus so skill selection and routing run separately. The other session uses the shared batcher. A local scripted parent makes a tool call every 250 ms until both decisions settle or it reaches the turn limit. No worker runs. The benchmark excludes recall and session history.
+
+The command prints one JSON line per trial and a final summary. Classifier latency runs from prompt start to the last observed classifier response. Delivery measures when the parent first sees advice in model context, so it depends on tool timing. Skill precision and recall count individual skill matches. Only the 17 independent-work and 10 direct-work cases have delegation labels. These labels measure whether suggestions match the intended task structure, not whether delegation improves actual outcomes.
+
 ## Browser comparison benchmark
 
 Compare direct Chrome MCP calls with deterministic `browser_*` calls and

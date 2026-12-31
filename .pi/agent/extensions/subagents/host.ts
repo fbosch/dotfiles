@@ -163,12 +163,12 @@ export function registerSubagentHost(
       },
     );
     const runtime = new ParentRuntime(delivery, {
-      resolve: (name, overrides) =>
+      resolve: (name, overrides, globalOnly) =>
         (dependencies.resolve ?? resolveNamedSpecialist)({
           name,
           agentDir,
           cwd: ctx.cwd,
-          projectTrusted: ctx.isProjectTrusted(),
+          projectTrusted: !globalOnly && ctx.isProjectTrusted(),
           overrides,
           availableModels: new Set(
             ctx.modelRegistry.getAvailable().map((model) => `${model.provider}/${model.id}`),

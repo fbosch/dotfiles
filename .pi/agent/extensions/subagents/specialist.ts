@@ -35,6 +35,7 @@ export interface AssignmentOverrides {
 }
 
 export interface ResolvedSpecialist {
+  readonly automaticReadOnly?: true;
   readonly name: string;
   readonly description: string;
   readonly prompt: string;

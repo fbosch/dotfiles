@@ -157,6 +157,16 @@
       "enabled": true,
       "timeoutMs": 2400
     },
+    "agentRouting": {
+      "enabled": true,
+      "mode": "suggest",
+      "benefitThresholds": { "weak": 0.5, "strong": 0.7, "launch": 0.9 },
+      "suggestThreshold": 0.75,
+      "launchThreshold": 0.95,
+      "timeoutMs": 2400,
+      "maxAutoLaunches": 1,
+      "autoLaunchRoles": ["explore", "patterns", "lookup"]
+    },
     "skillSelection": {
       "enabled": true,
       "threshold": 0.72,
@@ -167,7 +177,7 @@
   "packages": [
     "npm:pi-hashline-edit-pro@7.3.0",
     "npm:pi-codex-goal@0.7.29",
-    "npm:pi-context-view@0.11.0",
+    "npm:pi-context-view@0.11.1",
     "npm:@ff-labs/pi-fff@0.12.1",
     "npm:pi-web-access@0.49.0",
     "npm:pi-lens@4.9.0",
@@ -254,6 +264,7 @@
     "{\"source\":\"npm:pi-codex-goal@0.7.26\",\"scope\":\"user\"}": "0.7.26",
     "{\"source\":\"npm:pi-codex-goal@0.7.29\",\"scope\":\"user\"}": "0.7.29",
     "{\"source\":\"npm:pi-context-view@0.11.0\",\"scope\":\"user\"}": "0.11.0",
-    "{\"source\":\"npm:pi-lens@4.9.0\",\"scope\":\"user\"}": "4.9.0"
+    "{\"source\":\"npm:pi-lens@4.9.0\",\"scope\":\"user\"}": "4.9.0",
+    "{\"source\":\"npm:pi-context-view@0.11.1\",\"scope\":\"user\"}": "0.11.1"
   }
 }

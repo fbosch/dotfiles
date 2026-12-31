@@ -378,6 +378,48 @@ test("native MCP connects selected servers in the background and prewarms their 
   );
 }, 15_000);
 
+function nestedProbe(session: Pi.AgentSession, id: string) {
+  session.agent.state.messages = [
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id, name: "codemode", arguments: {} }],
+      api: "openai-completions",
+      provider: "fixture",
+      model: "fixture",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "toolUse",
+      timestamp: Date.now(),
+    },
+  ];
+  return session.extensionRunner.createToolContext(id, undefined);
+}
+test("automatic workers restrict active and nested tools even when extra tools are registered", async () => {
+  const f = await fixture();
+  const child = await createChildSession({
+    ...f,
+    config: { ...f.config, name: "explore", automaticReadOnly: true },
+    agentDir: f.cwd,
+    sdk,
+    onUncertainStartup: () => {},
+  });
+  cleanups.push(child.close);
+  const active = child.session.getActiveToolNames();
+  expect(active).toContain("read");
+  for (const tool of ["bash", "write", "edit", "codemode", "tool_search", "unlisted"])
+    expect(active).not.toContain(tool);
+  const context = nestedProbe(child.session, "automatic-probe");
+  const result = await context.executeTool("unlisted", {});
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result.result)).toContain("read-only tools");
+  expect(f.calls.unlisted).toBe(0);
+});
 test("unlisted tools remain discoverable and callable without enabling parent delegation", async () => {
   const f = await fixture();
   await writeFile(
@@ -479,26 +521,7 @@ test("prewarming preserves policy denial for nested calls to otherwise available
     },
   });
   cleanups.push(child.close);
-  child.session.agent.state.messages = [
-    {
-      role: "assistant",
-      content: [{ type: "toolCall", id: "policy-probe", name: "codemode", arguments: {} }],
-      api: "openai-completions",
-      provider: "fixture",
-      model: "fixture",
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: "toolUse",
-      timestamp: Date.now(),
-    },
-  ];
-  const context = child.session.extensionRunner.createToolContext("policy-probe", undefined);
+  const context = nestedProbe(child.session, "policy-probe");
   const result = await context.executeTool("unlisted", {});
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result.result)).toContain("fixture policy denied");

@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { registerAgentRouting } from "../agent-routing/register";
 import { type HostDependencies, registerSubagentHost } from "./host";
 import type { ParentLaunch, ParentRuntime } from "./parent-runtime";
 
@@ -124,6 +125,7 @@ export function createProductionExtension(
       },
     });
 
+    registerAgentRouting(pi, () => runtime, options.agentDir);
     const unsubscribe = pi.events.on(MINIMAL_SUBAGENTS_LAUNCH_EVENT, (value) => {
       if (!isLaunchRequestEvent(value) || !value.claim()) return;
       if (!isParentLaunch(value.request)) {

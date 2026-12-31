@@ -8,6 +8,14 @@ The initial prompt advertises only skills explicitly listed in global or project
 
 Automatic selection runs once at input time and requires concrete evidence that a skill's described trigger or workflow applies to the requested action, with its required context established. Broad topic overlap and hypothetical usefulness do not qualify. A generic status check or "continue" request does not establish a specialized workflow unless the supplied state identifies it. The default threshold remains 0.72.
 
+## Shared prompt requests
+
+In `suggest` and `shadow` modes, Pi can send skill selection and agent routing in one background classifier request. Each feature still checks eligibility and delivers its own advice. The shorter deadline applies to both. If the combined request fails, neither feature delivers advice. Pi does not retry each feature separately. Recall and automatic worker launches use separate requests.
+
+When more than ten unread skills qualify, BM25 selects up to ten matches by name and description. This can miss relevant skills that use different terms. If nothing matches, Pi keeps the full candidate list. Requests that exceed the combined limit of 16 questions or 64,000 bytes run separately.
+
+After `/reload`, run `/advisory-status` to check `classifier.latest.kind`. A value of `combined` means the two features shared a request. `classifier.requests` counts logical requests through the batcher since session start. `classifier.attempts` counts observed fetch attempts, including provider fallback. These counts exclude recall and automatic routing.
+
 ## Session-wide advice limits
 
 Input-time checks use deduplication state on the active session branch. A skill is offered once; successful direct or nested `read` calls suppress future recommendations. Reloads and later requests reconstruct that state from branch history. Abandoned branches do not affect it.

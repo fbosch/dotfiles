@@ -3,6 +3,9 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 export type AdvisoryResult = {
+  canDeliver?: () => boolean;
+  // Side effects require a continuing turn, never a speculative context projection.
+  atBoundary?: () => Promise<AdvisoryResult | undefined>;
   message: NonNullable<BeforeAgentStartEventResult["message"]>;
   chat?: CustomEntryDraft;
 };
@@ -45,7 +48,7 @@ export function registerBackgroundAdvisory(pi: Pick<ExtensionAPI, "on">, evaluat
   pi.on("agent_end", settle);
   pi.on("before_agent_start", (event, ctx) => {
     cancel();
-    if (event.messageType !== "user") return;
+    if (!("messageType" in event) || event.messageType !== "user") return;
     first = true;
     const controller = new AbortController();
     active = controller;
@@ -66,7 +69,7 @@ export function registerBackgroundAdvisory(pi: Pick<ExtensionAPI, "on">, evaluat
   pi.on("context_with_system", (event, ctx) => {
     if (!first || !active) return;
     first = false;
-    if (!ready || ctx.signal?.aborted) return;
+    if (!ready || ready.atBoundary || ctx.signal?.aborted || ready.canDeliver?.() === false) return;
     // Pi projects a request-local copy. Commit the same advice once at turn_end
     // for subsequent requests, the chat renderer and branch-wide deduplication.
     included = true;
@@ -88,12 +91,24 @@ export function registerBackgroundAdvisory(pi: Pick<ExtensionAPI, "on">, evaluat
       return;
     }
     if (!ready || (!included && !event.context.canContinue)) return;
-    const { message, chat } = ready;
-    finish("laterBoundary");
-    const entries = [...event.entries];
-    if (chat) entries.push(chat);
-    entries.push({ type: "custom_message", ...message });
-    return { entries };
+    if (!included && ready.canDeliver?.() === false) return finish("discarded");
+    const controller = active;
+    const commit = (result: AdvisoryResult | undefined) => {
+      if (controller !== active) return;
+      if (!result) return finish("noResult");
+      const { message, chat } = result;
+      finish("laterBoundary");
+      const entries = [...event.entries];
+      if (chat) entries.push(chat);
+      entries.push({ type: "custom_message" as const, ...message });
+      return { entries };
+    };
+    if (!ready.atBoundary) return commit(ready);
+    const action = ready.atBoundary;
+    ready = undefined;
+    return action().then(commit, () => {
+      if (controller === active) finish("failed");
+    });
   });
   return () => ({ ...counts, pending: Boolean(active && !included) });
 }
