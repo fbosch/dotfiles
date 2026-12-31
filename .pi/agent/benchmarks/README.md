@@ -139,7 +139,7 @@ The tokenizer reference is enabled by setting `PI_TOON_TOKEN_COUNTER_MODULE` to 
 
 Run `bun run --cwd .pi/agent benchmark:context-recall-sqlite` to compare the session index with a temporary SQLite FTS5 index on synthetic text archives. The benchmark never indexes your session files. It closes the database after building it and reopens it with an empty in-memory cache. This measures a database reopen in the same process, not a cold OS file cache.
 
-Both paths verify archive contents. SQLite uses passage matches to skip files with no relevant tokens while preserving their contribution to BM25 statistics. The benchmark checks that classifier packets, evidence, citations and retrieval scores match the in-memory implementation. Timings include validation. Disk bytes count the database in addition to the archives.
+The benchmark compares the in-memory index, SQLite with full prefix reads (`fullReadMs`) and SQLite with incremental metadata validation (`sqliteMs`). It checks that classifier packets, evidence, citations and retrieval scores match across all three paths. Timings include validation. Disk bytes count the database in addition to the archives.
 
 Each size uses the same 16 answerable questions and 20 prefetch probes, with extra synthetic log files at larger sizes. Explicit recall uses lexical fallback. Prefetch approves all lexical candidates, so distractor injections measure the lexical gate rather than a hosted model. A separate regression case requires a decisive passage in a long log to survive 16 shorter near matches.
 

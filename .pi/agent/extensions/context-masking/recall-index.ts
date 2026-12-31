@@ -26,9 +26,9 @@ export class RecallIndex {
 
   constructor(private readonly store?: PassageStore) {}
 
-  unmatched(terms: ReadonlySet<string>) {
+  unmatched(terms: ReadonlySet<string>, root?: string) {
     try {
-      return this.store?.unmatched(terms);
+      return this.store?.unmatched(terms, root);
     } catch {
       // A busy or unavailable SQLite cache must never suppress evidence.
       return undefined;

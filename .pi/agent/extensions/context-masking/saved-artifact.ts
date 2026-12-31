@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { MaskedItem } from "./evidence-archive";
@@ -11,11 +11,17 @@ export class SavedArtifactSnapshotChanged extends Error {
   }
 }
 
+export function fileStamp(stat: BigIntStats) {
+  if (typeof stat.mtimeNs !== "bigint" || typeof stat.ctimeNs !== "bigint") return undefined;
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
 /** Reads a correctly named regular file directly within a cache session directory. */
 export async function readSavedArtifact(
   root: string,
   record: Pick<MaskedItem, "path" | "entryId" | "text" | "archiveId">,
   bytes: number,
+  captureStamp = false,
 ) {
   const { path, entryId } = record;
   const archiveId = record.archiveId;
@@ -44,16 +50,18 @@ export async function readSavedArtifact(
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    const stat = await file.stat();
+    const before = captureStamp ? await file.stat({ bigint: true }) : undefined;
+    const stat = before ?? await file.stat();
     if (!stat.isFile()) throw new Error("Saved result is not a regular file");
-    const buffer = Buffer.alloc(Math.min(stat.size, bytes));
+    const size = Number(stat.size);
+    const buffer = Buffer.alloc(Math.min(size, bytes));
     let length = 0;
     while (length < buffer.length) {
       const next = await file.read(buffer, length, buffer.length - length, length);
       if (next.bytesRead === 0) break;
       length += next.bytesRead;
     }
-    const partial = stat.size > length;
+    const partial = size > length;
     const text = new TextDecoder().decode(buffer.subarray(0, length), { stream: partial });
     // Bounded reads are trusted only when their decoded prefix still matches the saved snapshot.
     if (
@@ -61,7 +69,14 @@ export async function readSavedArtifact(
       (partial ? !record.text.startsWith(text) : record.text !== text)
     )
       throw new SavedArtifactSnapshotChanged(length);
-    return { text, bytes: length, totalBytes: stat.size, partial };
+    // Bind metadata to the opened descriptor, not a possibly replaced pathname.
+    // A racing write or short read must never seed a reusable negative result.
+    if (before && length === buffer.length) {
+      const stamp = fileStamp(before);
+      if (stamp && stamp === fileStamp(await file.stat({ bigint: true })))
+        return { text, bytes: length, totalBytes: size, partial, stamp };
+    }
+    return { text, bytes: length, totalBytes: size, partial };
   } finally {
     await file.close();
   }

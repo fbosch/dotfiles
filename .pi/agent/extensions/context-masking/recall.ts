@@ -380,7 +380,7 @@ async function scanSaved(
   const allTerms = [...new Set(queries.flatMap((query) => query.terms))];
   const terms = new Set(queries.flatMap(query => [...query.terms, ...query.compounds]));
   const corpus = new Bm25Corpus([], terms);
-  const unmatched = all.length ? index?.unmatched(terms) : undefined;
+  const unmatched = all.length ? index?.unmatched(terms, root) : undefined;
   const misses = new Set<MaskedItem>();
   let scanned = 0;
   let skipped = 0;
@@ -392,7 +392,9 @@ async function scanSaved(
   const load = async (item: MaskedItem, count = false) => {
     signal?.throwIfAborted();
     try {
-      const read = await readArtifact(root, item, RECALL_LIMITS.fileBytes);
+      const read = count && unmatched?.read
+        ? await unmatched.read(item)
+        : await readArtifact(root, item, RECALL_LIMITS.fileBytes);
       bytes += read.bytes;
       if (count) scanned++;
       limited ||= read.partial;
@@ -411,14 +413,28 @@ async function scanSaved(
   // Two passes keep global BM25 statistics without retaining every archive body.
   // Corpus size never cuts off older evidence; per-file, candidate, and output bounds still apply.
   const width = index ? 8 : 1;
-  for await (const { item, read } of readInOrder(all, item => load(item, true), width, signal)) {
+  const firstPass = async (item: MaskedItem) => {
+    const hit = await unmatched?.unchanged(item);
+    signal?.throwIfAborted();
+    if (hit) {
+      scanned++;
+      limited ||= hit.partial;
+      return hit;
+    }
+    const read = await load(item, true);
+    if (!read) return;
+    const summary = unmatched?.fromText(item, read.text);
+    return summary ? { summary } : { read };
+  };
+  for await (const { item, read: result } of readInOrder(all, firstPass, width, signal)) {
     readable.push(item);
-    const summary = unmatched?.(item, read.text);
-    if (summary) {
+    if ("summary" in result) {
+      const { summary } = result;
       corpus.addUnmatched(summary.count, summary.length);
       if (automatic || !countTerms(calls.get(item.entryId) ?? item.toolName, allTerms)) misses.add(item);
       continue;
     }
+    const { read } = result;
     const cached = index?.prepare(item, read.text, recallSegments);
     if (cached) {
       for (const document of cached.documents) corpus.add(document);

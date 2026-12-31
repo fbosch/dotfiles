@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { loadSqlite } from "../session-history/sqlite";
-import { type MaskedItem, readTextArtifact } from "./evidence-archive";
+import { ArchiveValidation } from "./archive-validation";
+import type { MaskedItem } from "./evidence-archive";
 import { readInOrder } from "./recall-index";
 import { lexicalTokens } from "./recall-lexical";
-import { RECALL_FILE_BYTES, recallSegments } from "./recall-segments";
+import { recallSegments } from "./recall-segments";
 
 export const PASSAGE_FILE = "recall-v1.sqlite";
 const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -17,7 +18,6 @@ const sourceKey = (item: MaskedItem, text: string) =>
   fingerprint((item.toolName === "compaction:calls" ? "calls:" : "text:") + text);
 
 interface Summary { count: number; length: number }
-export type PassageLookup = (item: MaskedItem, text: string) => Summary | undefined;
 
 function privateFile(root: string, sessionId: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error("Invalid recall session");
@@ -42,11 +42,12 @@ function privateFile(root: string, sessionId: string) {
 }
 
 export class PassageStore {
-  private constructor(private readonly db: DatabaseSync) {}
+  private constructor(private readonly db: DatabaseSync, private readonly validation: ArchiveValidation) {}
 
   static async open(root: string, sessionId: string) {
     const { DatabaseSync } = await loadSqlite();
-    const db = new DatabaseSync(privateFile(root, sessionId));
+    const path = privateFile(root, sessionId);
+    const db = new DatabaseSync(path);
     try {
       db.exec(`
         PRAGMA trusted_schema = OFF;
@@ -63,14 +64,17 @@ export class PassageStore {
           terms, content='', tokenize='ascii', detail=none
         );
       `);
-      return new PassageStore(db);
+      return new PassageStore(db, new ArchiveValidation(dirname(path)));
     } catch (error) {
       db.close();
       throw error;
     }
   }
 
-  close() { this.db.close(); }
+  close() {
+    this.validation.close();
+    this.db.close();
+  }
 
   async update(root: string, items: readonly MaskedItem[], signal?: AbortSignal) {
     const known = this.db.prepare("SELECT 1 FROM sources WHERE digest = ?");
@@ -80,7 +84,7 @@ export class PassageStore {
     const setLength = this.db.prepare("UPDATE sources SET length = ? WHERE id = ?");
     let added = 0;
     const load = (item: MaskedItem) =>
-      readTextArtifact(root, item, RECALL_FILE_BYTES).catch(() => undefined);
+      this.validation.read(root, item, sourceKey).catch(() => undefined);
     for await (const { item, read } of readInOrder(items, load, 8, signal)) {
       const id = sourceKey(item, read.text);
       if (known.get(id)) continue;
@@ -110,7 +114,7 @@ export class PassageStore {
 
   // This is a negative filter, not a ranker. A query term anywhere in any
   // passage keeps the whole source eligible for the original window scorer.
-  unmatched(terms: ReadonlySet<string>): PassageLookup | undefined {
+  unmatched(terms: ReadonlySet<string>, root?: string) {
     if (!terms.size || terms.size > 128) return;
     this.db.exec("BEGIN");
     try {
@@ -130,7 +134,12 @@ export class PassageStore {
         WHERE passages MATCH ?
       `);
       for (const row of matches.all(expression)) summaries.delete(String(row.digest));
-      return (item, text) => summaries.get(sourceKey(item, text));
+      const reuse = root && this.validation.canReuse(root);
+      return {
+        fromText: (item: MaskedItem, text: string) => summaries.get(sourceKey(item, text)),
+        unchanged: (item: MaskedItem) => reuse ? this.validation.unchanged(item, summaries) : undefined,
+        read: reuse ? (item: MaskedItem) => this.validation.read(root, item, sourceKey) : undefined,
+      };
     } finally {
       this.db.exec("COMMIT");
     }

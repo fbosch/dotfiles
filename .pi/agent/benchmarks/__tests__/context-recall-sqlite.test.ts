@@ -35,7 +35,7 @@ test("reopened FTS5 index reuses verified prefixes and handles changed or missin
       const index = new RecallIndex(db);
       const search = (term: string) => recallSaved(branch, root, term, 3, undefined, index);
       expect(await db.update(root, items)).toBe(0);
-      expect(db.unmatched(new Set(["beta"]))?.(first, "alpha")).toEqual({ count: 1, length: 1 });
+      expect(db.unmatched(new Set(["beta"]))?.fromText(first, "alpha")).toEqual({ count: 1, length: 1 });
       expect((await search("alpha")).passages[0]?.path).toBe(first.path);
       await writeFile(first.path, "gamma");
       expect((await search("gamma")).passages[0]?.path).toBe(first.path);

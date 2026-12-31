@@ -11,6 +11,13 @@ import { userStartEvent } from "../extensions/shared/__tests__/agent-start-event
 import { recallArchives, recallProbes, recallSession, type RecallProbe } from "./context-recall-offline";
 
 type Session = Awaited<ReturnType<typeof recallSession>>;
+
+// Omit the metadata root to exercise the previous SQLite path with full prefix reads.
+class FullReadIndex extends RecallIndex {
+  override unmatched(terms: ReadonlySet<string>) {
+    return super.unmatched(terms);
+  }
+}
 const elapsed = (start: number) => performance.now() - start;
 const round = (ms: number) => Math.round(ms * 10) / 10;
 const median = (values: number[]) => {
@@ -97,6 +104,7 @@ async function compare(size: number) {
       const arms = [
         { index: memory, scores: quality() },
         { index: sqlite, scores: quality() },
+        { index: new FullReadIndex(db), scores: quality() },
       ];
       const evaluate = async (arm: typeof arms[number], p: RecallProbe, auto: boolean) => {
         const result = await probe(session, p.question, arm.index, auto);
@@ -125,25 +133,31 @@ async function compare(size: number) {
       const measure = async (auto: boolean) => {
         const memoryMs: number[] = [];
         const sqlMs: number[] = [];
+        const fullReadMs: number[] = [];
 
         const questions = probes.filter(p => auto ? p.prefetch : p.expected !== null);
         for (const [i, p] of questions.entries()) {
-          const order = i % 2 ? [...arms].reverse() : arms;
-          const results = [];
-          for (const arm of order) results.push(await evaluate(arm, p, auto));
-          const [a, b] = i % 2 ? results.reverse() : results;
-          if (!a || !b) throw new Error("Unpaired query");
+          const order = [...arms.slice(i % arms.length), ...arms.slice(0, i % arms.length)];
+          const results = new Map<typeof arms[number], Awaited<ReturnType<typeof evaluate>>>();
+          for (const arm of order) results.set(arm, await evaluate(arm, p, auto));
+          const [a, b, full] = arms.map(arm => results.get(arm));
+          if (!a || !b || !full) throw new Error("Unpaired query");
+          fullReadMs.push(full.ms);
           memoryMs.push(a.ms);
           sqlMs.push(b.ms);
           deepStrictEqual(b.packet, a.packet, `Classifier input changed: ${size}/${p.id}`);
           const evidence = (content: string) => content.replace(/^(?:Saved-result search:|Text archive reads:).*\n/gmu, "");
           deepStrictEqual(evidence(b.content), evidence(a.content), `Evidence changed: ${size}/${p.id}`);
+          deepStrictEqual(full.packet, b.packet);
+          deepStrictEqual(evidence(full.content), evidence(b.content));
         }
-        return { count: questions.length, memoryMs: median(memoryMs), sqliteMs: median(sqlMs) };
+        return { count: questions.length, memoryMs: median(memoryMs),
+          fullReadMs: median(fullReadMs), sqliteMs: median(sqlMs) };
       };
       const explicit = await measure(false);
       const prefetch = await measure(true);
       deepStrictEqual(arms[0]?.scores, arms[1]?.scores);
+      deepStrictEqual(arms[2]?.scores, arms[1]?.scores);
       return { size, sourceBytes: archives.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0),
         diskBytes, memoryColdMs: round(cold.ms), buildMs: round(buildMs), reopenMs: round(reopenMs),
         explicit, prefetch, quality: arms[0]?.scores };

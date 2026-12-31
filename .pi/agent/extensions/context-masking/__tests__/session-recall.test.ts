@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recallableTextArchiveRecords } from "../evidence-archive";
@@ -33,6 +33,53 @@ async function setup() {
   };
 }
 
+test("verified misses skip bytes but a same-size replacement with restored mtime is searched", async () => {
+  const f = await setup();
+  try {
+    const branch = await f.commit(0, "alpha receipt");
+    await f.session.observe(branch);
+    const item = recallableTextArchiveRecords(branch)[0];
+    if (!item) throw new Error("Missing archive");
+    const index = f.session.index();
+    const search = () => recallSaved(branch, f.root, "gamma", 3, undefined, index);
+    expect(await search()).toMatchObject({ scanned: 1, bytes: 0, passages: [] });
+    const old = await stat(item.path);
+    const replacement = `${item.path}.new`;
+    await writeFile(replacement, "gamma receipt");
+    await utimes(replacement, old.atime, old.mtime);
+    await rename(replacement, item.path);
+    expect((await search()).passages[0]?.text).toContain("gamma receipt");
+    await rm(item.path);
+    await symlink(f.file, item.path);
+    expect(await search()).toMatchObject({ skipped: 1, passages: [] });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("metadata cannot authorize a different snapshot, root, or partial-read status", async () => {
+  const f = await setup();
+  try {
+    const branch = await f.commit(0, "alpha ".repeat(24_000));
+    await f.session.observe(branch);
+    const item = recallableTextArchiveRecords(branch)[0];
+    if (!item) throw new Error("Missing archive");
+    const index = f.session.index();
+    const terms = new Set(["absent"]);
+    const lookup = index.unmatched(terms, f.root);
+    expect(await lookup?.unchanged(item)).toMatchObject({ partial: true });
+    expect(await lookup?.unchanged({ ...item, text: "different" })).toBeUndefined();
+    expect(await lookup?.unchanged({ ...item, archiveId: "a".repeat(64) })).toBeUndefined();
+    expect(await index.unmatched(terms, tmpdir())?.unchanged(item)).toBeUndefined();
+    expect(await recallSaved(branch, f.root, "absent", 3, undefined, index))
+      .toMatchObject({ bytes: 0, limited: true, scanned: 1 });
+    f.session.close();
+    expect(await lookup?.unchanged(item)).toBeUndefined();
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("commits add passages asynchronously and the active branch still controls eligibility", async () => {
   const f = await setup();
   try {
@@ -50,8 +97,8 @@ test("commits add passages asynchronously and the active branch still controls e
     const misses = f.session.index().unmatched(new Set(["missing"]));
     const [a, b] = recallableTextArchiveRecords(both);
     if (!a || !b || !misses) throw new Error("Missing persistent index");
-    expect(misses(a, "alpha receipt")?.count).toBe(1);
-    expect(misses(b, "beta receipt")?.count).toBe(1);
+    expect(misses.fromText(a, "alpha receipt")?.count).toBe(1);
+    expect(misses.fromText(b, "beta receipt")?.count).toBe(1);
     expect((await search(both, "beta")).passages).toHaveLength(1);
     expect((await search(first, "beta")).passages).toHaveLength(0);
     const old = f.session.index();

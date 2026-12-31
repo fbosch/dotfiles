@@ -153,7 +153,9 @@ Lookup validates each eligible file on the active branch. It checks the cache ro
 
 With masking enabled, Pi builds a private SQLite FTS5 index at `cache/context-masking/<session-id>/recall-v1.sqlite` under the agent directory. It adds committed text archives in the background. The database stores passage positions, counts and fingerprints of tokens and source prefixes. It contains no raw excerpts or tool arguments. Fingerprints are not encryption. The database expires with the session archive directory.
 
-A matching source fingerprint lets Pi skip tokenization for passages with no query terms. Those passages still count toward corpus statistics. There is no file shortlist. Missing, changed or unindexed content uses the regular in-memory path. SQLite errors do not prevent recall. Explicit and automatic recall still recheck selected passages against the original files after classification.
+SQLite can rule out a lexical match without reading an unchanged file again. Pi records the source fingerprint only when file metadata is stable across a verified read. A session directory watcher invalidates changed entries. Before skipping a read, Pi also checks the catalog record, device, inode, size, modification time and change time. The metadata cache lives only in memory. If watching or metadata checks fail, Pi reads the file normally.
+
+Unmatched passages still count toward corpus statistics. There is no file shortlist. Missing, changed or unindexed content uses the regular in-memory path. SQLite errors do not prevent recall. Explicit and automatic recall still recheck selected passages against the original files after classification.
 
 The in-memory cache holds up to 2,048 entries with an estimated 16 MiB budget. Eviction causes fresh tokenization, not exclusion from search. Pi drops the memory cache and closes SQLite on session changes, branch navigation, compaction and shutdown.
 
