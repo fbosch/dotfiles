@@ -122,7 +122,7 @@ describe("quota-aware model presets", () => {
     for (const [id, model, thinking, defaultThinking] of [
       ["creative", "gpt-6.2-sol", ["low"], "low"],
       ["planning", "gpt-6.2-sol", ["low", "medium", "high", "xhigh"], "medium"],
-      ["deliberation", "gpt-6.1-sol", ["medium", "high", "xhigh"], "high"],
+      ["deliberation", "gpt-6.2-sol", ["medium", "high", "xhigh"], "high"],
       ["critical-review", "gpt-6.3-astra", ["high"], "high"],
       ["failure-analysis", "gpt-6.3-astra", ["xhigh"], "xhigh"],
     ] as const) {

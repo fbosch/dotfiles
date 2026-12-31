@@ -74,7 +74,7 @@ export const MODEL_PRESETS = {
   deliberation: {
     models: [
       {
-        model: "openai-codex/gpt-6.1-sol",
+        model: "openai-codex/gpt-6.2-sol",
         thinking: ["medium", "high", "xhigh"],
         defaultThinking: "high",
       },
