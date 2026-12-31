@@ -1,4 +1,5 @@
 import type { MaskedItem } from "./evidence-archive";
+import type { PassageStore } from "./passage-store";
 import { type LexicalDocument, lexicalDocument, lexicalTokens } from "./recall-lexical";
 
 interface Segment {
@@ -22,6 +23,17 @@ const MAX_ENTRIES = 2048;
 export class RecallIndex {
   private readonly entries = new Map<string, IndexedText>();
   private weight = 0;
+
+  constructor(private readonly store?: PassageStore) {}
+
+  unmatched(terms: ReadonlySet<string>) {
+    try {
+      return this.store?.unmatched(terms);
+    } catch {
+      // A busy or unavailable SQLite cache must never suppress evidence.
+      return undefined;
+    }
+  }
 
   // A path is only a lookup key. Both passes must read through readSavedArtifact
   // before calling this method, even for an unchanged content-addressed file.

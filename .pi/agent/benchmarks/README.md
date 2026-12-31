@@ -135,6 +135,14 @@ bun run --cwd .pi/agent benchmark:toon
 The benchmark uses 100 warmups and 1,000 measured runs by default. Override them with `PI_TOON_BENCHMARK_WARMUPS` and `PI_TOON_BENCHMARK_RUNS`.
 The tokenizer reference is enabled by setting `PI_TOON_TOKEN_COUNTER_MODULE` to a module exporting `countTokens(text)`.
 
+## SQLite passage recall
+
+Run `bun run --cwd .pi/agent benchmark:context-recall-sqlite` to compare the session index with a temporary SQLite FTS5 index on synthetic text archives. The benchmark never indexes your session files. It closes the database after building it and reopens it with an empty in-memory cache. This measures a database reopen in the same process, not a cold OS file cache.
+
+Both paths verify archive contents. SQLite uses passage matches to skip files with no relevant tokens while preserving their contribution to BM25 statistics. The benchmark checks that classifier packets, evidence, citations and retrieval scores match the in-memory implementation. Timings include validation. Disk bytes count the database in addition to the archives.
+
+Each size uses the same 16 answerable questions and 20 prefetch probes, with extra synthetic log files at larger sizes. Explicit recall uses lexical fallback. Prefetch approves all lexical candidates, so distractor injections measure the lexical gate rather than a hosted model. A separate regression case requires a decisive passage in a long log to survive 16 shorter near matches.
+
 ## Offline recall evaluation
 
 Run `bun run --cwd .pi/agent benchmark:context-recall-index` to compare serial retrieval with session indexing. It checks the full offline fixture, then compares five questions at 20, 100, 500 and 1,000 archives. Both paths use the same files and stub classifiers. The benchmark checks the classifier inputs, reports, citations and automatic advice for equality. It reports the first indexed explicit lookup separately from median repeated lookup times. No provider requests are sent.

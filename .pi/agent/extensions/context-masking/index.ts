@@ -44,7 +44,7 @@ import {
   type RollingClassifierResponse,
 } from "./masking-retention";
 import { registerRecall, registerRecallPrefetch } from "./recall";
-import { RecallIndex } from "./recall-index";
+import { registerSessionRecall } from "./session-recall";
 import { registerRecallActivation } from "./recall-activation";
 import { registerImageContext } from "./image-retention";
 import { registerArtifactRetention } from "./artifact-retention";
@@ -532,14 +532,13 @@ export default function contextMasking(pi: ExtensionAPI): void {
   registerContextMasking(pi);
   registerClassifierCompaction(pi);
   registerImageContext(pi, () => join(getAgentDir(), "cache", "context-masking"));
-  let index = new RecallIndex();
-  // Detach old scans on branch changes; late completions can only populate the old index.
-  const reset = () => { index = new RecallIndex(); };
-  pi.on("session_start", reset);
-  pi.on("session_tree", reset);
-  pi.on("session_compact", reset);
-  pi.on("session_shutdown", reset);
-  const recall = { index: () => index };
+  const recall = registerSessionRecall(pi, () => join(getAgentDir(), "cache", "context-masking"), ctx => {
+    try {
+      return loadSettings(ctx).enabled;
+    } catch {
+      return false;
+    }
+  });
   registerRecall(pi, undefined, recall);
   registerRecallActivation(pi);
   const recallStats = registerRecallPrefetch(pi, undefined, (ctx) => {

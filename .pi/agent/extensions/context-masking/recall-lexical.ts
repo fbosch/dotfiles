@@ -85,6 +85,13 @@ export class Bm25Corpus {
     for (const document of documents) this.add(document);
   }
 
+  // A verified FTS miss contributes to document count and length but not to
+  // document frequency for any term in the current query.
+  addUnmatched(count: number, length: number): void {
+    this.size += count;
+    this.totalLength += length;
+  }
+
   add(document: LexicalDocument): void {
     this.size++;
     this.totalLength += document.length;

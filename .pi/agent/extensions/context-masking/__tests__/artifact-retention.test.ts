@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ArtifactRetention, registerArtifactRetention } from "../artifact-retention";
 import { DEFAULT_SETTINGS, parseSettings } from "../policy";
+import { PASSAGE_FILE } from "../passage-store";
 
 const DAY = 86_400_000;
 const roots: string[] = [];
@@ -40,6 +41,7 @@ test("deletes whole inactive session caches exactly at the retention boundary", 
   const f = fixture();
   const text = f.artifact("old");
   const image = f.artifact("old", "image.png");
+  const index = f.artifact("old", PASSAGE_FILE);
   f.scan();
   f.advance(29);
   f.scan();
@@ -48,6 +50,7 @@ test("deletes whole inactive session caches exactly at the retention boundary", 
   f.scan();
   expect(existsSync(join(f.root, "old"))).toBe(false);
   expect(existsSync(image)).toBe(false);
+  expect(existsSync(index)).toBe(false);
   expect(f.metadata().sessions.old).toBeUndefined();
 });
 

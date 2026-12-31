@@ -402,7 +402,7 @@ in
       set -euo pipefail
       cd .pi/agent
       bun run typecheck
-      bun test extensions/context-masking/__tests__
+      bun test extensions/context-masking/__tests__ benchmarks/__tests__/context-recall-sqlite.test.ts
     '';
     "test:pi-context-baseline".exec = ''
       set -euo pipefail

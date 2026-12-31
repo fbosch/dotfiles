@@ -29,6 +29,7 @@ import {
 import { imageArchiveCandidates } from "./image-recall";
 import { digestText } from "./masking-retention";
 import { readInOrder, type RecallIndex } from "./recall-index";
+import { RECALL_FILE_BYTES, type RecallSegment, recallSegments } from "./recall-segments";
 import {
   Bm25Corpus,
   countTerms,
@@ -39,7 +40,7 @@ import {
   mergeDocuments,
 } from "./recall-lexical";
 export const RECALL_LIMITS = {
-  fileBytes: 128 * 1024,
+  fileBytes: RECALL_FILE_BYTES,
   outputChars: 12_000,
   matches: 3,
   textCandidates: 12,
@@ -130,66 +131,14 @@ function excerptLine(line: string, terms: readonly string[]): string {
   return `${at > 0 ? "… " : ""}${line.slice(at, at + 800)} … [line clipped]`;
 }
 
-interface RecallSegment {
-  text: string;
-  /** One-based line in the saved file, kept for citations. */
-  line: number;
-}
-const SEGMENT_CHARS = 600;
-const SEGMENT_OVERLAP = 100;
-const MAX_DECODE_DEPTH = 3;
 /**
  * Prefetch gates: lexical coverage admits candidates to the classifier, and the margin is how far
  * a candidate must beat no_match before it is injected unasked. Tuned with
  * `benchmarks/context-recall-offline.ts --classifier`, which may override them for sweeps.
  */
 export const prefetchTuning = { coverage: 0.3, margin: 0.1 };
-const JSON_ESCAPES: Record<string, string> = { n: "\n", r: "", t: "\t", '"': '"', "\\": "\\", "/": "/" };
 
 const segmentSpan = (path: string, from: number, to: number) => `${path}\0${from}\0${to}`;
-
-function decodeJsonEscapes(value: string): string {
-  return value.replace(/\\(?:u([0-9a-fA-F]{4})|([\s\S]))/gu, (sequence: string, hex?: string, char?: string) =>
-    hex !== undefined ? String.fromCharCode(Number.parseInt(hex, 16)) : (JSON_ESCAPES[char ?? ""] ?? sequence));
-}
-
-function chunkSegment(value: string): string[] {
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < value.length) {
-    let end = Math.min(value.length, start + SEGMENT_CHARS);
-    const space = value.lastIndexOf(" ", end);
-    if (end < value.length && space > start + SEGMENT_CHARS / 2) end = space;
-    chunks.push(value.slice(start, end));
-    if (end === value.length) break;
-    // Overlap chunks so a fact split at a boundary still appears whole in one of them.
-    const next = value.indexOf(" ", end - SEGMENT_OVERLAP);
-    start = next > start && next < end ? next + 1 : end - SEGMENT_OVERLAP;
-  }
-  return chunks;
-}
-
-// Encoded JSON lines decode at any length; short code lines containing "\n" literals stay intact.
-const ENCODED_JSON_LINE = /^\s*[[{]"/u;
-
-function expandSegment(value: string, depth: number): string[] {
-  if (
-    depth < MAX_DECODE_DEPTH &&
-    /\\[nr]/u.test(value) &&
-    (value.length > SEGMENT_CHARS || ENCODED_JSON_LINE.test(value))
-  )
-    return decodeJsonEscapes(value).split("\n").flatMap((part) => expandSegment(part, depth + 1));
-  if (value.length <= SEGMENT_CHARS) return [value];
-  return chunkSegment(value);
-}
-
-// Codemode and MCP results are often saved as one JSON line with escaped newlines; search
-// decoded, bounded segments while citing the saved file's own line numbers.
-function recallSegments(text: string, literalCalls = false): RecallSegment[] {
-  return text.split("\n").flatMap((line, index) =>
-    // Original call catalogues are serialized arguments, not JSON-encoded stdout.
-    (literalCalls ? [line] : expandSegment(line, 0)).map((segment) => ({ text: segment, line: index + 1 })));
-}
 
 /** Keeps the first passage per evidence line; later copies from other saves only add a count. */
 function collapseDuplicates<T extends Passage>(passages: readonly T[]): T[] {
@@ -429,9 +378,10 @@ async function scanSaved(
   const passageRecency = new Map(all.map((item, index) => [item.path, index]));
   const calls = callsFor(branch, new Set(all.map((item) => item.entryId)));
   const allTerms = [...new Set(queries.flatMap((query) => query.terms))];
-  const corpus = new Bm25Corpus([], new Set(queries.flatMap((query) => [
-    ...query.terms, ...query.compounds,
-  ])));
+  const terms = new Set(queries.flatMap(query => [...query.terms, ...query.compounds]));
+  const corpus = new Bm25Corpus([], terms);
+  const unmatched = all.length ? index?.unmatched(terms) : undefined;
+  const misses = new Set<MaskedItem>();
   let scanned = 0;
   let skipped = 0;
   let bytes = 0;
@@ -463,6 +413,12 @@ async function scanSaved(
   const width = index ? 8 : 1;
   for await (const { item, read } of readInOrder(all, item => load(item, true), width, signal)) {
     readable.push(item);
+    const summary = unmatched?.(item, read.text);
+    if (summary) {
+      corpus.addUnmatched(summary.count, summary.length);
+      if (automatic || !countTerms(calls.get(item.entryId) ?? item.toolName, allTerms)) misses.add(item);
+      continue;
+    }
     const cached = index?.prepare(item, read.text, recallSegments);
     if (cached) {
       for (const document of cached.documents) corpus.add(document);
@@ -472,7 +428,18 @@ async function scanSaved(
     }
   }
   const usable = (line: string) => isEvidence(line) && !/[?？]\s*$/u.test(evidenceLine(line));
-  for await (const { item, read } of readInOrder(readable, item => load(item), width, signal)) {
+  // The explicit classifier also samples recent zero-score sources. Keep a
+  // full pool of distinct nonmatching paths, including every tied source.
+  const samples = new Set<string>();
+  if (collectCandidates && misses.size) {
+    for (let i = readable.length - 1; i >= 0 && samples.size < RECALL_LIMITS.textCandidates; i--) {
+      const item = readable[i];
+      if (item && misses.has(item)) samples.add(item.path);
+    }
+  }
+  const eligible = misses.size
+    ? readable.filter(item => !misses.has(item) || samples.has(item.path)) : readable;
+  for await (const { item, read } of readInOrder(eligible, item => load(item), width, signal)) {
     const cached = index?.prepare(item, read.text, recallSegments);
     const segments = cached?.segments ?? recallSegments(read.text, item.toolName === "compaction:calls");
     const documents = cached?.documents ?? segments.map(segment => lexicalDocument(lexicalTokens(segment.text)));
