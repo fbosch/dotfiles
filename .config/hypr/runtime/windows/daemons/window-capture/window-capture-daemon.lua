@@ -467,8 +467,16 @@ local function capture_screenshot(event_type, capture_id, event_payload)
 	cleanup_stale_preview_files()
 end
 
+local function geometry_event(line)
+	return line == "custom>>window-geometry"
+		or line:match("^windowinteractionupdated>>0x%x+,move,")
+		or line:match("^windowinteractionupdated>>0x%x+,resize,")
+end
+
 local function event_type_for(line)
-	if line:match("^activewindowv2") then
+	if geometry_event(line) then
+		return "windowsettle"
+	elseif line:match("^activewindowv2") then
 		return "activewindow"
 	elseif line:match("^workspacev2") then
 		return "workspace"
@@ -670,7 +678,7 @@ local function reap_capture_worker()
 	return true
 end
 
-local function start_capture_worker()
+local function start_capture_worker(refresh_geometry)
 	reap_capture_worker()
 	if worker_pid then
 		return
@@ -693,7 +701,7 @@ local function start_capture_worker()
 		if ffi.C.setpgid(0, 0) ~= 0 then
 			os.exit(1)
 		end
-		local ok, err = xpcall(run_capture_worker, debug.traceback)
+		local ok, err = xpcall(run_capture_worker, debug.traceback, refresh_geometry)
 		if not ok then
 			io.stderr:write("window-capture: worker failed: ", err, "\n")
 		end
@@ -743,7 +751,11 @@ local function enqueue_event(line)
 	return true
 end
 
-run_capture_worker = function()
+run_capture_worker = function(refresh_geometry)
+	if refresh_geometry then
+		-- Tiled neighbors can change even though only the dragged window emits updates.
+		capture_visible_workspace_previews(false)
+	end
 	-- The reader overwrites pending state while this worker captures the latest event.
 	while true do
 		-- Claim atomically: a new event arriving between read and unlink must survive.
@@ -783,6 +795,7 @@ end
 
 local function run_event_loop()
 	local connection_failed = false
+	local geometry_due
 	while true do
 		local ok, client = pcall(kit.connect_events, kit, {
 			connect_timeout = event_reconnect_delay_s,
@@ -802,11 +815,16 @@ local function run_event_loop()
 			local partial = ""
 			local retry_pending = true
 			while true do
-				if reap_capture_worker() or retry_pending then
+				local reaped = reap_capture_worker()
+				local settled = geometry_due ~= nil and now_ms() >= geometry_due
+				if not worker_pid and (settled or reaped or retry_pending) then
 					retry_pending = false
-					if not worker_pid and kit:read_file(pending_event_file) then
-						start_capture_worker()
+					if settled or kit:read_file(pending_event_file) then
+						start_capture_worker(settled)
 						retry_pending = not worker_pid
+						if worker_pid and settled then
+							geometry_due = nil
+						end
 					end
 				end
 				local readers = { client }
@@ -815,13 +833,19 @@ local function run_event_loop()
 					readers[2] = worker_exit
 				elseif worker_pid or retry_pending then
 					timeout = worker_retry_s
+				elseif geometry_due then
+					timeout = math.max(0, geometry_due - now_ms()) / 1000
 				end
 
 				local ready = socket.select(readers, nil, timeout)
 				if ready[client] then
 					local line, err, fragment = client:receive("*l", partial)
 					partial = fragment or ""
-					if line and line ~= "" and enqueue_event(line) then
+					-- Keep the trailing refresh independent of title/focus events and
+					-- coalesce pointer motion in memory instead of forking per frame.
+					if line and geometry_event(line) then
+						geometry_due = now_ms() + window_settle_delay_ms
+					elseif line and line ~= "" and enqueue_event(line) then
 						retry_pending = not worker_pid
 					end
 					if err and err ~= "timeout" then

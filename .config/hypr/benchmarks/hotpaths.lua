@@ -104,6 +104,9 @@ hl = {
 		focus = function(args)
 			return { op = "focus", args = args }
 		end,
+		event = function(value)
+			return { op = "event", value = value }
+		end,
 		layout = function(value)
 			return { op = "layout", value = value }
 		end,

@@ -3,6 +3,7 @@ local config_dir = script_path:match("^(.*)/tests/window_move_spec%.lua$") or ".
 package.path = config_dir .. "/?.lua;" .. config_dir .. "/?/init.lua;" .. package.path
 
 local dispatched = {}
+local preview_events = {}
 local active_window = nil
 local cursor_position = nil
 local windows = {}
@@ -13,6 +14,9 @@ _G.hl = {
 	dsp = {
 		exec_cmd = function(command)
 			return { op = "exec_cmd", command = command }
+		end,
+		event = function(value)
+			return { op = "event", value = value }
 		end,
 		layout = function(value)
 			return { op = "layout", value = value }
@@ -47,6 +51,10 @@ _G.hl = {
 		},
 	},
 	dispatch = function(dispatcher)
+		if dispatcher.op == "event" then
+			preview_events[#preview_events + 1] = dispatcher.value
+			return
+		end
 		dispatched[#dispatched + 1] = dispatcher
 		if dispatcher.op == "focus" and dispatcher.args.window then
 			active_window = dispatcher.args.window
@@ -157,6 +165,16 @@ local function run(name, test)
 	it(name, test)
 end
 
+run("move, nudge and tiled resize notify previews without notifying on focus", function()
+	reset("DP-2")
+	preview_events = {}
+	directional.focus("left")()
+	directional.move("right")()
+	directional.adjust("resize", "right")()
+	active_window.floating = true
+	directional.adjust("nudge", "down")()
+	assert.same({ "window-geometry", "window-geometry", "window-geometry" }, preview_events)
+end)
 run("floating nudge dispatches before native capture and preserves disabled/PiP behavior", function()
 	reset("DP-2")
 	active_window.floating = true

@@ -153,6 +153,8 @@ function M.stop_custom_layout_resize()
 	native_resize_active = false
 	pcall(resize_plugin.stop)
 	restore_resize_animation()
+	-- Native custom layout resizes bypass the normal pointer drag controller.
+	dispatch(hl.dsp.event("window-geometry"))
 end
 
 return M

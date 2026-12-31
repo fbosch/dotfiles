@@ -292,6 +292,17 @@ function M.focus(value)
 	end)
 end
 
+-- Keyboard changes do not emit Hyprland's interactive drag events.
+local function with_preview_refresh(action)
+	return function()
+		local result = action()
+		if result ~= false and not (type(result) == "table" and result.ok == false) then
+			dispatch(hl.dsp.event("window-geometry"))
+		end
+		return result
+	end
+end
+
 function M.move(value)
 	local normalized = direction(value)
 	local move_dispatcher = hl.dsp.window.move({ direction = normalized })
@@ -335,10 +346,10 @@ function M.move(value)
 		warp_window(active)
 	end
 
-	return with_window_behavior("move", normalized, move_window)
+	return with_preview_refresh(with_window_behavior("move", normalized, move_window))
 end
 
-function M.adjust(kind, value)
+local function adjustment(kind, value)
 	local delta = delta(value)
 	if kind == "nudge" then
 		local move_dispatcher = hl.dsp.window.move({ x = delta.x, y = delta.y, relative = true })
@@ -377,6 +388,10 @@ function M.adjust(kind, value)
 		local result = dispatch(hl.dsp.window.resize({ x = delta.x, y = delta.y, relative = true }))
 		capture_explicit_move(active, result)
 	end
+end
+
+function M.adjust(kind, value)
+	return with_preview_refresh(adjustment(kind, value))
 end
 
 return M

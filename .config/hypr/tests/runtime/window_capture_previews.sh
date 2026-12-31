@@ -28,6 +28,10 @@ cat > "$test_dir/bin/hyprctl" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *'clients -j'|*'activewindow -j')
+    if [[ -f "$XDG_RUNTIME_DIR/clients" ]]; then
+      cat "$XDG_RUNTIME_DIR/clients"
+      exit 0
+    fi
     printf '%s\n' '[{"address":"0xabc","stableId":"shared-preview","mapped":true,"size":[100,100],"workspace":{"id":1}}]'
     ;;
   *'monitors -j') printf '%s\n' '[{"activeWorkspace":{"id":1}}]' ;;
@@ -36,6 +40,9 @@ esac
 SH
 cat > "$test_dir/bin/grim" <<'SH'
 #!/usr/bin/env bash
+if [[ -f "$XDG_RUNTIME_DIR/clients" ]]; then
+  printf '%s\n' "$*" >> "$XDG_RUNTIME_DIR/captures"
+fi
 printf '%s\n' "$GRIM_CONTENT" > "${!#}"
 SH
 chmod +x "$test_dir/bin/hyprctl" "$test_dir/bin/grim"
@@ -98,6 +105,60 @@ for _ in 1 2; do
   test "$(stat -c '%i %s %y' "$instance_a/shared-preview.jpg")" = "$preview_before"
 done
 
+# Exercise the daemon's actual event loop with a private Socket2 and fake grim.
+python3 - "$wrapper" <<'PY'
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+instance = runtime / "hypr/instance-a"
+log = runtime / "captures"
+clients = [
+    dict(address="0xabc", stableId="shared-preview", at=[0, 0], size=[600, 400]),
+    dict(address="0xdef", stableId="neighbor", at=[600, 0], size=[400, 400]),
+]
+for client in clients:
+    client.update(mapped=True, visible=True, workspace={"id": 1})
+    (instance / "window-captures" / (client["stableId"] + ".jpg")).write_text("stale")
+
+def check(message, expected):
+    (runtime / "clients").write_text(json.dumps(clients))
+    log.write_text("")
+    connection.sendall(message.encode())
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        lines = log.read_text().splitlines()
+        if all(any(geometry in line for line in lines) for geometry in expected):
+            return lines
+        time.sleep(0.02)
+    raise AssertionError((message[:60], expected, lines))
+
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(str(instance / ".socket2.sock"))
+    server.listen()
+    server.settimeout(3)
+    process = subprocess.Popen([sys.argv[1]])
+    try:
+        connection, _ = server.accept()
+        with connection:
+            clients[0]["at"] = [20, 30]
+            check("windowinteractionupdated>>0xabc,move,1,20,30,600,400\n", ["-g 20,30 600x400"])
+            clients[0].update(at=[0, 0], size=[700, 400])
+            clients[1].update(at=[700, 0], size=[300, 400])
+            burst = "".join(f"windowinteractionupdated>>0xabc,resize,1,0,0,{w},400\n" for w in range(601,701))
+            lines = check(burst + "windowtitlev2>>abc,title\n", ["-g 0,0 700x400", "-g 700,0 300x400"])
+            assert sum("neighbor.jpg" in line for line in lines) == 1
+            clients[0]["at"] = [32, 0]
+            check("custom>>window-geometry\n", ["-g 32,0 700x400"])
+    finally:
+        process.terminate()
+        process.wait(timeout=4)
+PY
 # A new compositor starts empty, and an absent identity must never select a global root.
 HYPRLAND_INSTANCE_SIGNATURE=instance-c luajit "$daemon" worker
 test -d "$XDG_RUNTIME_DIR/hypr/instance-c/window-captures"

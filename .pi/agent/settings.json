@@ -54,7 +54,7 @@
   "quickReplies": {
     "enabled": true
   },
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "showFileChanges": false,
   "tuiMode": "fullscreen",
   "selectorOverlayWidth": 72,
@@ -172,12 +172,20 @@
     "agentRouting": {
       "enabled": true,
       "mode": "suggest",
-      "benefitThresholds": { "weak": 0.5, "strong": 0.7, "launch": 0.9 },
+      "benefitThresholds": {
+        "weak": 0.5,
+        "strong": 0.7,
+        "launch": 0.9
+      },
       "suggestThreshold": 0.75,
       "launchThreshold": 0.95,
       "timeoutMs": 2400,
       "maxAutoLaunches": 1,
-      "autoLaunchRoles": ["explore", "patterns", "lookup"]
+      "autoLaunchRoles": [
+        "explore",
+        "patterns",
+        "lookup"
+      ]
     },
     "skillSelection": {
       "enabled": true,

@@ -39,6 +39,9 @@ local function load_module(with_plugin, supports_direct_updates)
 	_G.hl = {
 		plugin = { custom_layout_resize = plugin },
 		dsp = {
+			event = function(value)
+				return { op = "event", value = value }
+			end,
 			layout = function(value)
 				return { op = "layout", value = value }
 			end,
@@ -187,6 +190,7 @@ describe("custom layout resize adapter", function()
 		custom_layout.stop_custom_layout_resize()
 		assert.are.equal(1, plugin_stops)
 		assert.are.equal(1, restored)
+		assert.are.same({ { op = "event", value = "window-geometry" } }, dispatched)
 	end)
 
 	it("requires the native direct-update capability", function()
