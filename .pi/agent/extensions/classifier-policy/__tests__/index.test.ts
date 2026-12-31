@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,62 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 import { createNativeClassifierRegistry } from "../../../lib/__tests__/native-classifier-registry";
+import * as sanitizer from "../../../lib/classifier-sanitizer";
 import typesafeQuestionExtension from "../../typesafe-question";
 import classifierPolicyExtension from "../index";
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test("only enabled interactive sessions prepare the local detector, after startup", async () => {
+  const root = mkdtempSync(join(tmpdir(), "classifier-warmup-"));
+  roots.push(root);
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  const registry = await createNativeClassifierRegistry();
+  const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
+  const pi = {
+    on(event: string, handler: (event: unknown, ctx: ExtensionContext) => void) {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+  } as unknown as ExtensionAPI;
+  const context = (mode: string) => ({
+    mode, cwd: root, modelRegistry: registry, isProjectTrusted: () => true,
+  }) as unknown as ExtensionContext;
+  const emit = (event: string, mode = "tui") => handlers.get(event)?.({}, context(mode));
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  const warm = spyOn(sanitizer, "warmClassifierSanitizer").mockResolvedValue(undefined);
+  const classify = spyOn(registry, "classify");
+  process.env.PI_CODING_AGENT_DIR = root;
+  try {
+    classifierPolicyExtension(pi);
+    mkdirSync(join(root, ".pi"));
+    const project = join(root, ".pi", "settings.json");
+    writeFileSync(project, JSON.stringify({ classifier: { enabled: false } }));
+    emit("session_start");
+    await tick();
+    expect(warm).not.toHaveBeenCalled();
+    writeFileSync(project, "{}");
+    emit("session_start", "print");
+    await tick();
+    emit("session_start");
+    emit("session_shutdown");
+    await tick();
+    expect(warm).not.toHaveBeenCalled();
+    emit("session_start");
+    expect(warm).not.toHaveBeenCalled();
+    await tick();
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(classify).not.toHaveBeenCalled();
+  } finally {
+    emit("session_shutdown");
+    warm.mockRestore();
+    classify.mockRestore();
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
 });
 
 test("session gate protects explicit tools and native calls, refreshes cwd, and cleans up", async () => {

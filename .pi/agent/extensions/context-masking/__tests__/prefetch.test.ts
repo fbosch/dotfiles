@@ -6,6 +6,7 @@ import type { ClassifierAnswer } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RECALL_PREFETCH_TASK, prefetchTuning, type RecallClassifier, recallSaved, createRecallPrefetch } from "../recall";
 import { approveEveryCandidate, sessionWith } from "./fixtures";
+import { RecallIndex } from "../recall-index";
 import { userStartEvent } from "../../shared/__tests__/agent-start-events";
 
 const roots: string[] = [];
@@ -24,7 +25,9 @@ async function setup(texts: string[], options: { classifier?: RecallClassifier }
     paths.push(path);
   }
   manager.appendCustomEntry("context-masking", { items: paths.map((path, index) => ({ path, entryId: resultIds[index]!, toolName: "read" })) });
+  const index = new RecallIndex();
   const handler = createRecallPrefetch(() => root, () => true, {
+    index: () => index,
     classifier: options.classifier ?? approveEveryCandidate,
   });
   const invoke = async (prompt: string) => {
@@ -32,6 +35,19 @@ async function setup(texts: string[], options: { classifier?: RecallClassifier }
   };
   return { manager, root, paths, invoke };
 }
+
+test("prefetch rechecks approved evidence after classification and drops changed files", async () => {
+  const f = await setup(["Archived audit receipt: abc123"], {
+    classifier: async (...args) => {
+      const path = f.paths[0];
+      if (!path) throw new Error("Missing archive");
+      await writeFile(path, "Archived audit receipt: xyz987");
+      return approveEveryCandidate(...args);
+    },
+  });
+  expect(await f.invoke("What was the archived audit receipt?")).toBeUndefined();
+  expect((await f.invoke("What was the archived audit receipt?"))?.message.content).toContain("xyz987");
+});
 
 test("query echo and search framing cannot outrank nested evidence; manual recall remains literal", async () => {
   const f = await setup([

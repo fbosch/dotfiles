@@ -14,6 +14,8 @@ Use the same setting in `<project>/.pi/settings.json` to opt out for a trusted p
 
 Run `/reload` once after installing this extension. The policy re-reads settings before each request, so later switch changes need no reload. It covers the shared requester and native `modelRegistry.classify()`, including codemode `models.classify()`. Existing integrations retain their fallback or error behavior when classification is disabled. Ordinary chat-model calls are unaffected.
 
+After interactive startup, Pi prepares the local redaction detector with a fixed sample if classifier requests are enabled. This sends no provider request. A prompt submitted immediately can still pay part of the initialization cost. Noninteractive sessions load the detector on demand.
+
 ## Input-aware routing
 
 Text and image requests start with Jev 1.16 on OpenRouter. Both try Jev 1.14 and then Luna Decisions if needed. Only text requests can use Microsoft Decision 1.

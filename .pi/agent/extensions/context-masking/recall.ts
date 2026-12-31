@@ -27,6 +27,8 @@ import {
   type MaskedItem,
 } from "./evidence-archive";
 import { imageArchiveCandidates } from "./image-recall";
+import { digestText } from "./masking-retention";
+import { readInOrder, type RecallIndex } from "./recall-index";
 import {
   Bm25Corpus,
   countTerms,
@@ -220,6 +222,7 @@ interface Passage {
   sourceContext: string;
   score: number;
   evidenceKey?: string;
+  snapshot?: RecallTextSnapshot;
   /** Other saved outputs containing the same evidence line. */
   duplicates?: number;
 }
@@ -251,7 +254,7 @@ interface PreparedQuery extends LexicalQuery {
 
 interface RecallTextSnapshot {
   item: MaskedItem;
-  text: string;
+  digest: string;
   bytes: number;
   partial: boolean;
 }
@@ -417,6 +420,7 @@ async function scanSaved(
   automatic = false,
   visible = new Set<string>(),
   collectCandidates = false,
+  index?: RecallIndex,
 ): Promise<RecallScan> {
   signal?.throwIfAborted();
   const all = recallableTextArchiveRecords(branch);
@@ -456,21 +460,31 @@ async function scanSaved(
   };
   // Two passes keep global BM25 statistics without retaining every archive body.
   // Corpus size never cuts off older evidence; per-file, candidate, and output bounds still apply.
-  for (const item of all) {
-    const read = await load(item, true);
-    if (!read) continue;
+  const width = index ? 8 : 1;
+  for await (const { item, read } of readInOrder(all, item => load(item, true), width, signal)) {
     readable.push(item);
-    for (const segment of recallSegments(read.text, item.toolName === "compaction:calls"))
-      corpus.add(lexicalDocument(lexicalTokens(segment.text)));
+    const cached = index?.prepare(item, read.text, recallSegments);
+    if (cached) {
+      for (const document of cached.documents) corpus.add(document);
+    } else {
+      for (const segment of recallSegments(read.text, item.toolName === "compaction:calls"))
+        corpus.add(lexicalDocument(lexicalTokens(segment.text)));
+    }
   }
   const usable = (line: string) => isEvidence(line) && !/[?？]\s*$/u.test(evidenceLine(line));
-  for (const item of readable) {
-    const read = await load(item);
-    if (!read) continue;
-    const segments = recallSegments(read.text, item.toolName === "compaction:calls");
-    const documents = segments.map((segment) => lexicalDocument(lexicalTokens(segment.text)));
+  for await (const { item, read } of readInOrder(readable, item => load(item), width, signal)) {
+    const cached = index?.prepare(item, read.text, recallSegments);
+    const segments = cached?.segments ?? recallSegments(read.text, item.toolName === "compaction:calls");
+    const documents = cached?.documents ?? segments.map(segment => lexicalDocument(lexicalTokens(segment.text)));
     signal?.throwIfAborted();
     const lines = segments.map((segment) => segment.text);
+    // A space separates adjacent evidence lines, so no identifier can span
+    // them. Reuse token counts except where removing citation prefixes matters.
+    const evidenceCounts = automatic && cached ? lines.map((line, i) => {
+      if (!usable(line)) return undefined;
+      const clean = evidenceLine(line);
+      return clean === line.trim() ? documents[i]?.counts : lexicalDocument(lexicalTokens(clean)).counts;
+    }) : undefined;
     const sourceLine = (index: number) => segments[index]?.line ?? index + 1;
     const call = calls.get(item.entryId) ?? item.toolName;
     const windowScore = (from: number, to: number, scored: readonly PreparedQuery[]) => {
@@ -496,11 +510,11 @@ async function scanSaved(
       ...queries.map((query) => countTerms(call, query.terms) / (query.terms.length + 1)),
     );
 
-    const snapshot = collectCandidates
-      ? { item, text: read.text, bytes: read.bytes, partial: read.partial }
+    const snapshot = collectCandidates || automatic
+      ? { item, digest: digestText(read.text), bytes: read.bytes, partial: read.partial }
       : undefined;
     const addCandidate = (from: number, to: number, centered: boolean) => {
-      if (!snapshot) return;
+      if (!collectCandidates || !snapshot) return;
       const score = windowScore(from, to, queries);
       const evidence = score > 0 ? evidenceKey(lines[bestSegment(from, to, queries)] ?? "") : undefined;
       const candidate = textCandidate(
@@ -520,9 +534,13 @@ async function scanSaved(
       const required = query.terms.length === 1 && /[\d_-]/u.test(query.query) ? 1 : 2;
       const totalWeight = query.terms.reduce((sum, term) => sum + corpus.idf(term), 0);
       // Prefetch scores IDF-weighted query coverage, so common words cannot carry a match alone.
-      const strength = (text: string) => {
-        const tokens = new Set(lexicalTokens(text));
-        const matched = query.terms.filter((term) => tokens.has(term));
+      const strength = (i: number, near?: number) => {
+        const first = evidenceCounts?.[i];
+        const second = near === undefined ? undefined : evidenceCounts?.[near];
+        const tokens = first ?? new Set(lexicalTokens(
+          evidenceLine(lines[i] ?? "") + (near === undefined ? "" : ` ${evidenceLine(lines[near] ?? "")}`),
+        ));
+        const matched = query.terms.filter(term => tokens.has(term) || second?.has(term));
         if (matched.length < required) return 0;
         return matched.reduce((sum, term) => sum + corpus.idf(term), 0) / totalWeight;
       };
@@ -531,7 +549,7 @@ async function scanSaved(
       let bestOwn = 0;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i] ?? "";
-        const own = automatic && usable(line) ? strength(evidenceLine(line)) : 0;
+        const own = automatic && usable(line) ? strength(i) : 0;
         const count = automatic
           ? usable(line)
             ? Math.max(
@@ -539,7 +557,7 @@ async function scanSaved(
                 ...[i - 1, i + 1].map((near) => {
                   const neighbor = lines[near] ?? "";
                   return usable(neighbor)
-                    ? strength(`${evidenceLine(line)} ${evidenceLine(neighbor)}`)
+                    ? strength(i, near)
                     : 0;
                 }),
               )
@@ -571,6 +589,7 @@ async function scanSaved(
         .join("\n");
       const evidence = anchor;
       const passage: Passage = {
+        ...(automatic && snapshot ? { snapshot } : {}),
         path: item.path,
         call: automatic ? item.toolName : call,
         from: sourceLine(from),
@@ -724,6 +743,7 @@ export async function recallSaved(
   query: string,
   limit = RECALL_LIMITS.matches as number,
   signal?: AbortSignal,
+  index?: RecallIndex,
 ): Promise<RecallReport> {
   if (
     !query.trim() ||
@@ -735,7 +755,7 @@ export async function recallSaved(
     throw new Error("Provide a query of 1–500 characters and a limit of 1–3.");
   const lexical = lexicalQuery(query);
   if (lexical.terms.length === 0) throw new Error("Provide a topic, identifier, or original source path.");
-  const scan = await scanSaved(branch, root, [{ query, ...lexical }], limit, signal);
+  const scan = await scanSaved(branch, root, [{ query, ...lexical }], limit, signal, false, undefined, false, index);
   const chosen = scan.queries[0]?.passages ?? [];
   const header = `Saved-result search: ${scan.scanned} artifacts, ${scan.bytes} bytes; ${scan.skipped} skipped; scan limits ${scan.limited ? "reached" : "not reached"}.`;
   const output = [
@@ -783,10 +803,11 @@ async function recallBatch(
   maxQueries = MAX_BATCH_QUERIES,
   automatic = false,
   visible = new Set<string>(),
+  index?: RecallIndex,
 ): Promise<RecallBatchReport> {
   const prepared = prepareBatchQueries(queries, maxQueries);
   validateLimit(limit);
-  const scan = await scanSaved(branch, root, prepared, limit, signal, automatic, visible);
+  const scan = await scanSaved(branch, root, prepared, limit, signal, automatic, visible, false, index);
   for (const query of scan.queries) query.passages = query.passages.filter(passage => passage.score >= minimumScore);
   return renderBatch(scan.queries, scan);
 }
@@ -898,6 +919,7 @@ export interface UnifiedRecallReport {
 }
 
 export interface UnifiedRecallOptions {
+  index?: RecallIndex;
   classifier?: RecallClassifier;
   signal?: AbortSignal;
 }
@@ -1250,22 +1272,22 @@ async function classifyRecall(
 }
 
 interface TextVerification {
-  verified: Set<string>;
+  verified: Set<RecallTextSnapshot>;
   bytes: number;
   skipped: number;
 }
 
-async function verifyTextMatches(
+async function verifySnapshots(
   root: string,
-  matches: readonly RecallTextMatch[],
+  snapshots: readonly RecallTextSnapshot[],
   signal?: AbortSignal,
 ): Promise<TextVerification> {
-  const byPath = new Map<string, RecallTextSnapshot>();
-  for (const match of matches) byPath.set(match.candidate.path, match.candidate.snapshot);
-  const verified = new Set<string>();
+  // A shared path can have multiple source records. Verify each distinct
+  // snapshot, not just the last one seen at that path.
+  const verified = new Set<RecallTextSnapshot>();
   let bytes = 0;
   let skipped = 0;
-  for (const [path, snapshot] of byPath) {
+  for (const snapshot of new Set(snapshots)) {
     signal?.throwIfAborted();
     try {
       const read = await readArtifact(root, snapshot.item, snapshot.bytes);
@@ -1274,12 +1296,12 @@ async function verifyTextMatches(
       if (
         read.bytes !== snapshot.bytes ||
         read.partial !== snapshot.partial ||
-        read.text !== snapshot.text
+        digestText(read.text) !== snapshot.digest
       ) {
         skipped++;
         continue;
       }
-      verified.add(path);
+      verified.add(snapshot);
     } catch (error) {
       if (error instanceof SavedArtifactSnapshotChanged) bytes += error.bytesRead;
       signal?.throwIfAborted();
@@ -1293,7 +1315,7 @@ function renderUnifiedRecall(
   queries: readonly PreparedQuery[],
   textMatches: readonly RecallTextMatch[],
   imageMatches: readonly RecallImageMatch[],
-  verifiedText: ReadonlySet<string>,
+  verifiedText: ReadonlySet<RecallTextSnapshot>,
   verifiedImages: ReadonlyMap<string, ImageContent>,
   noMatchQueries: readonly string[],
   unavailableQueries: readonly string[],
@@ -1323,7 +1345,7 @@ function renderUnifiedRecall(
   const sections = queries.map((query, queryIndex) => {
     const lines = [`Query: ${query.query}`];
     const text = textMatches.filter((match) =>
-      match.queryIndex === queryIndex && verifiedText.has(match.candidate.path)
+      match.queryIndex === queryIndex && verifiedText.has(match.candidate.snapshot)
     );
     const images = imageMatches.filter((match) =>
       match.queryIndex === queryIndex && verifiedImages.has(match.candidate.record.id)
@@ -1380,6 +1402,7 @@ export async function recallUnified(
     false,
     new Set(),
     true,
+    options.index,
   );
   const imageCatalog = imageRecallCatalog(branch, sessionId, prepared);
   const textPool = selectTextCandidatePool(scan.textCandidates, scan.queries);
@@ -1401,9 +1424,9 @@ export async function recallUnified(
   }
   options.signal?.throwIfAborted();
 
-  const verification = await verifyTextMatches(root, ranking.textMatches, options.signal);
+  const verification = await verifySnapshots(root, ranking.textMatches.map(match => match.candidate.snapshot), options.signal);
   const textMatches = ranking.textMatches.filter((match) =>
-    verification.verified.has(match.candidate.path)
+    verification.verified.has(match.candidate.snapshot)
   );
   let imageBytes = 0;
   let imageSkipped = 0;
@@ -1498,7 +1521,7 @@ export function registerRecall(
   pi: Pick<ExtensionAPI, "registerTool">,
   artifactRoot: (ctx: ExtensionContext) => string = () =>
     join(getAgentDir(), "cache", "context-masking"),
-  dependencies: { classifier?: RecallClassifier } = {},
+  dependencies: { classifier?: RecallClassifier; index?: () => RecallIndex } = {},
 ) {
   pi.registerTool(
     defineTool({
@@ -1556,7 +1579,8 @@ export function registerRecall(
             ctx.sessionManager.getSessionId(),
             queries,
             params.limit,
-            { classifier, ...(signal === undefined ? {} : { signal }) },
+            { classifier, ...(dependencies.index ? { index: dependencies.index() } : {}),
+              ...(signal === undefined ? {} : { signal }) },
           );
         } catch (error) {
           if (billedUsage === undefined) throw error;
@@ -1666,7 +1690,7 @@ export function createRecallPrefetch(
   artifactRoot: (ctx: ExtensionContext) => string = () =>
     join(getAgentDir(), "cache", "context-masking"),
   enabled: (ctx: ExtensionContext) => boolean = () => true,
-  dependencies: { classifier?: RecallClassifier } = {},
+  dependencies: { classifier?: RecallClassifier; index?: () => RecallIndex } = {},
 ): EvaluateAdvisory {
   return async (event, ctx, runSignal = ctx.signal) => {
     if (event.messageType !== "user" || !enabled(ctx)) return undefined;
@@ -1687,9 +1711,10 @@ export function createRecallPrefetch(
         if (/^(?:\d+│)+/u.test(line) && isEvidence(line)) visible.add(evidenceKey(line));
       }
     }
+    const root = artifactRoot(ctx);
     const report = await withinAdvisoryBudget(deadline - performance.now(), signal => recallBatch(
-      ctx.sessionManager.getBranch(), artifactRoot(ctx), queries, 2, cancellable(signal), prefetchTuning.coverage,
-      MAX_PREFETCH_QUERIES, true, visible,
+      ctx.sessionManager.getBranch(), root, queries, 2, cancellable(signal), prefetchTuning.coverage,
+      MAX_PREFETCH_QUERIES, true, visible, dependencies.index?.(),
     ));
     if (!report?.passages.length || runSignal?.aborted) return undefined;
     const classify: RecallClassifier = dependencies.classifier ?? ((input, options) =>
@@ -1702,11 +1727,22 @@ export function createRecallPrefetch(
       approvePrefetch(report.queries, (input, options) =>
         classify(input, { ...options, signal: cancellable(signal), timeoutMs: remaining })),
     );
-    if (!approved) return undefined;
+    if (!approved || runSignal?.aborted) return undefined;
+    // The provider may have been in flight while an archive changed or expired.
+    const snapshots = approved.queries.flatMap(query => query.passages.flatMap(p => p.snapshot ?? []));
+    const verification = await withinAdvisoryBudget(deadline - performance.now(), signal =>
+      verifySnapshots(root, snapshots, cancellable(signal)));
+    if (!verification || runSignal?.aborted) return undefined;
+    const verified = approved.queries.map(query => ({
+      ...query, passages: query.passages.filter(p => p.snapshot && verification.verified.has(p.snapshot)),
+    })).filter(query => query.passages.length);
+    if (!verified.length) return undefined;
     return {
       message: {
         customType: "context-masking-recall",
-        content: renderBatch(approved.queries, report).text,
+        content: renderBatch(verified, {
+          ...report, bytes: report.bytes + verification.bytes, skipped: report.skipped + verification.skipped,
+        }).text,
         display: false,
         // shortcut: boundary messages cannot bill usage, so prefetch classifier cost is
         // recorded here but missing from session cost; report it once Pi accepts hook usage.

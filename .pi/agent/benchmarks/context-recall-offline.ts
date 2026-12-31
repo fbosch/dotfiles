@@ -17,6 +17,7 @@ import {
   recallUnified,
   createRecallPrefetch,
 } from "../extensions/context-masking/recall";
+import type { RecallIndex } from "../extensions/context-masking/recall-index";
 import { userStartEvent } from "../extensions/shared/__tests__/agent-start-events";
 import { addClassifierUsage, requestClassifier } from "../lib/classifier";
 import { largeRecallCorpus } from "./context-recall-large-corpus";
@@ -546,6 +547,7 @@ export interface PrefetchResult {
 export async function runRecallEval(
   archives = recallArchives(),
   probes = recallProbes(),
+  index?: RecallIndex,
 ): Promise<{ explicit: ExplicitResult[]; prefetch: PrefetchResult[] }> {
   const session = await recallSession(archives);
   try {
@@ -554,7 +556,7 @@ export async function runRecallEval(
     for (const probe of probes) {
       if (probe.expected === null) continue;
       const expected = probe.expected;
-      const report = await recallSaved(branch, session.root, probe.question, 3);
+      const report = await recallSaved(branch, session.root, probe.question, 3, undefined, index);
       const texts = report.passages.map((passage) => passage.text);
       let pool: string[] = [];
       await recallUnified(
@@ -564,6 +566,7 @@ export async function runRecallEval(
         [probe.question],
         3,
         {
+          ...(index ? { index } : {}),
           classifier: async (input) => {
             const candidates = input.state.text_candidates;
             pool = Array.isArray(candidates)
@@ -595,7 +598,7 @@ export async function runRecallEval(
       });
     }
 
-    return { explicit, prefetch: await runPrefetchProbes(session, probes, approveEveryCandidate) };
+    return { explicit, prefetch: await runPrefetchProbes(session, probes, approveEveryCandidate, index) };
   } finally {
     await session.cleanup();
   }
@@ -605,12 +608,14 @@ async function runPrefetchProbes(
   session: Awaited<ReturnType<typeof recallSession>>,
   probes: readonly RecallProbe[],
   classifier: RecallClassifier,
+  index?: RecallIndex,
 ): Promise<PrefetchResult[]> {
   const handler = createRecallPrefetch(
     () => session.root,
     () => true,
     {
       classifier,
+      ...(index ? { index: () => index } : {}),
     },
   );
   // SAFETY: with an injected classifier, prefetch reads only ctx.sessionManager.

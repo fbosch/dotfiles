@@ -13,7 +13,7 @@ import { getAgentDir, type ModelRegistry, SettingsManager } from "@earendil-work
 import { isMatching, match, P } from "ts-pattern";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { getClassifierSanitizer } from "./classifier-sanitizer";
+import { getClassifierSanitizer, warmClassifierSanitizer } from "./classifier-sanitizer";
 import { readJsonConfig } from "./extension-config";
 import { redactSecretValues } from "./secret-redaction";
 
@@ -183,6 +183,11 @@ function loadClassifierSettings(
   }
 }
 
+/** Only prepare local detectors when this session may use the classifier. */
+export async function prepareClassifier(context: ClassifierSettingsContext, agentDirectory?: string) {
+  if (!loadClassifierSettings(context, agentDirectory)?.enabled) return;
+  await warmClassifierSanitizer();
+}
 const registryContexts = new WeakMap<ClassifierRegistry, ClassifierSettingsContext>();
 const registryGates = new WeakMap<ClassifierRegistry, ClassifierRegistry["classify"]>();
 

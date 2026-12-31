@@ -9,6 +9,8 @@ import type {
   SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { RECALL_LIMITS, recallSaved, registerRecall, createRecallPrefetch } from "../recall";
+import { RecallIndex } from "../recall-index";
+import { savedItems } from "../evidence-archive";
 import { approveEveryCandidate, sessionWith } from "./fixtures";
 import { customStartEvent, userStartEvent } from "../../shared/__tests__/agent-start-events";
 
@@ -38,6 +40,59 @@ async function fixture(texts: string[]) {
   });
   return { root, manager, paths, resultIds };
 }
+
+test("an index hit still requires branch membership and fresh, readable evidence", async () => {
+  const { root, manager, paths, resultIds } = await fixture(["audit receipt: abc123"]);
+  const path = paths[0];
+  const id = resultIds[0];
+  if (!path || !id) throw new Error("Missing archive");
+  const index = new RecallIndex();
+  const branch = manager.getBranch();
+  const search = (entries = branch) => recallSaved(entries, root, "audit receipt", 3, undefined, index);
+  expect((await search()).text).toContain("abc123");
+  expect((await search(branch.filter(entry => entry.id !== id))).scanned).toBe(0);
+  expect((await search(branch.filter(entry => entry.type !== "custom"))).scanned).toBe(0);
+  await writeFile(path, "audit receipt: xyz987");
+  expect(await search()).toEqual(await recallSaved(branch, root, "audit receipt"));
+  expect((await search()).text).toContain("xyz987");
+  await rm(path);
+  expect(await search()).toMatchObject({ skipped: 1, passages: [] });
+  const alternate = join(root, "unregistered");
+  await writeFile(alternate, "audit receipt: xyz987");
+  await symlink(alternate, path);
+  expect(await search()).toMatchObject({ skipped: 1, passages: [] });
+});
+
+test("shared catalog rows revalidate mutable metadata and appended records", async () => {
+  const { root, manager, paths, resultIds } = await fixture(["first", "second"]);
+  const row = { entryId: resultIds[0], toolName: "read", path: paths[0] };
+  const branch: SessionEntry[] = manager.getBranch().filter(entry => entry.type !== "custom");
+  const existing = manager.getBranch().find(entry => entry.type === "custom" && entry.customType === "context-masking");
+  if (existing?.type !== "custom") throw new Error("Missing catalog");
+  const items = [row];
+  branch.push({ ...existing, data: { items } });
+  const first = savedItems(branch);
+  expect(first.size).toBe(1);
+  expect([...savedItems(branch).values()][0]).toBe([...first.values()][0]);
+  row.toolName = "bash";
+  expect((await recallSaved(branch, root, "first")).scanned).toBe(0);
+  items.push({ entryId: resultIds[1], toolName: "read", path: paths[1] });
+  expect((await recallSaved(branch, root, "second")).scanned).toBe(1);
+});
+
+test("the lexical index reuses identical text but distinguishes literal call catalogs", () => {
+  const index = new RecallIndex();
+  const item = { entryId: "id", path: "path", toolName: "read" };
+  let splits = 0;
+  const split = (text: string, literal: boolean) => {
+    splits++;
+    return [{ text: literal ? text : text.toLowerCase(), line: 1 }];
+  };
+  const first = index.prepare(item, "ABC", split);
+  expect(index.prepare(item, "ABC", split)).toBe(first);
+  expect(index.prepare({ ...item, toolName: "compaction:calls" }, "ABC", split).segments[0]?.text).toBe("ABC");
+  expect(splits).toBe(2);
+});
 
 test("returns the relevant passage with its exact saved path and line numbers", async () => {
   const f = await fixture([

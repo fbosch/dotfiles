@@ -137,6 +137,8 @@ The tokenizer reference is enabled by setting `PI_TOON_TOKEN_COUNTER_MODULE` to 
 
 ## Offline recall evaluation
 
+Run `bun run --cwd .pi/agent benchmark:context-recall-index` to compare serial retrieval with session indexing. It checks the full offline fixture, then compares five questions at 20, 100, 500 and 1,000 archives. Both paths use the same files and stub classifiers. The benchmark checks the classifier inputs, reports, citations and automatic advice for equality. It reports the first indexed explicit lookup separately from median repeated lookup times. No provider requests are sent.
+
 Score context-masking recall against one synthetic session without model calls:
 
 ```bash
@@ -166,6 +168,12 @@ Run `bun run --cwd .pi/agent benchmark:advisory-pairs --classifier` with agent r
 Each prompt runs in two fresh in-memory Pi sessions in alternating order. The control isolates the routing event bus so skill selection and routing run separately. The other session uses the shared batcher. A local scripted parent makes a tool call every 250 ms until both decisions settle or it reaches the turn limit. No worker runs. The benchmark excludes recall and session history.
 
 The command prints one JSON line per trial and a final summary. Classifier latency runs from prompt start to the last observed classifier response. Delivery measures when the parent first sees advice in model context, so it depends on tool timing. Skill precision and recall count individual skill matches. Only the 17 independent-work and 10 direct-work cases have delegation labels. These labels measure whether suggestions match the intended task structure, not whether delegation improves actual outcomes.
+
+## Classifier startup
+
+Run `bun run --cwd .pi/agent benchmark:classifier-startup` in a fresh process for each sample. The benchmark builds a combined advisory packet, uses synthetic credentials and stops at a mocked HTTP response. It measures local work, not network latency or TUI responsiveness.
+
+The default mode measures the first request and a repeat. Append `--stages` to time detector initialization and two short scans before the packet, or `--prepared` to finish interactive preparation before the first request. Compare `first.gateMs` across modes. Add `preparationMs` when comparing total work rather than time on the request path.
 
 ## Classifier agreement
 

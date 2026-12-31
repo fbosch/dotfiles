@@ -312,17 +312,43 @@ function legacyRollingRecords(branch: readonly SessionEntry[]) {
   return records;
 }
 
+// Share parsed rows across indexing, compaction, activation and recall. Weak keys
+// do not keep discarded branches alive. Recheck mutable rows before reuse; tool
+// provenance, legacy mask bindings and order always come from the current branch.
+const catalogRows = new WeakMap<SessionEntry, readonly MaskedItem[]>();
+
+function parsedRows(entry: SessionEntry): readonly MaskedItem[] {
+  if (entry.type !== "custom" || entry.customType !== "context-masking") return [];
+  const previous = catalogRows.get(entry);
+  const data: unknown = entry.data;
+  if (previous && isMatching({ items: P.array() }, data)) {
+    const items = data.items;
+    if (items.length === previous.length && previous.every((row, i) => {
+      const current = items[i];
+      if (!current || typeof current !== "object") return false;
+      const fields = current as Record<string, unknown>;
+      return fields.entryId === row.entryId && fields.path === row.path &&
+        fields.toolName === row.toolName && fields.archiveId === row.archiveId && fields.text === row.text;
+    })) return previous;
+  }
+  const record: unknown = entry;
+  if (!isMatching(TextCatalogPattern, record)) return [];
+  const rows = record.data.items.map(parsed => {
+    const item: MaskedItem = { entryId: parsed.entryId, toolName: parsed.toolName, path: parsed.path };
+    if (parsed.archiveId !== undefined) item.archiveId = parsed.archiveId;
+    if (parsed.text !== undefined) item.text = parsed.text;
+    return Object.freeze(item);
+  });
+  catalogRows.set(entry, rows);
+  return rows;
+}
+
 /** Parses text catalog entries without binding text artifacts to the active session. */
 export function savedItems(branch: readonly SessionEntry[]): Map<string, MaskedItem> {
   const items = new Map<string, MaskedItem>();
   let legacy: ReturnType<typeof legacyRollingRecords> | undefined;
   for (const entry of branch) {
-    const record: unknown = entry;
-    if (!isMatching(TextCatalogPattern, record)) continue;
-    for (const parsed of record.data.items) {
-      const item: MaskedItem = { entryId: parsed.entryId, toolName: parsed.toolName, path: parsed.path };
-      if (parsed.archiveId !== undefined) item.archiveId = parsed.archiveId;
-      if (parsed.text !== undefined) item.text = parsed.text;
+    for (const item of parsedRows(entry)) {
       let recovered = false;
       if (item.archiveId === undefined && item.text === undefined && SHA_PATTERN.test(item.entryId)) {
         legacy ??= legacyRollingRecords(branch);
