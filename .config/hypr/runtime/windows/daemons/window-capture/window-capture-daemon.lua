@@ -17,6 +17,8 @@ ffi.cdef([[
   int kill(pid_t pid, int sig);
   pid_t waitpid(pid_t pid, int *status, int options);
   pid_t getpid(void);
+  int pidfd_open(pid_t pid, unsigned int flags);
+  int close(int fd);
 ]])
 
 local mode = arg[1] or "daemon"
@@ -46,8 +48,8 @@ local lock_stale_ms = 10000
 local worker_lock_initialization_grace_ms = 100
 local healthcheck_interval_ms = 5000
 local event_reconnect_delay_s = 0.5
--- Bounds recovery when an event is queued as the current worker exits.
-local event_read_timeout_s = 0.1
+-- Retry only if an external lock or a failed worker launch prevents event-driven delivery.
+local worker_retry_s = 0.1
 local worker_shutdown_wait_ms = 500
 local temp_file_max_age_s = 30
 local grim_timeout_s = 2
@@ -60,6 +62,7 @@ local command_cache = {}
 local capture_window_preview
 local worker_pid = nil
 local worker_token = nil
+local worker_exit = nil
 local write_sequence = 0
 
 local sigterm = 15
@@ -642,6 +645,16 @@ end
 
 local run_capture_worker
 
+local function clear_worker()
+	if worker_exit then
+		ffi.C.close(worker_exit:getfd())
+		worker_exit = nil
+	end
+	release_worker_lock(worker_token)
+	worker_pid = nil
+	worker_token = nil
+end
+
 local function reap_capture_worker()
 	if not worker_pid then
 		return false
@@ -653,9 +666,7 @@ local function reap_capture_worker()
 		return false
 	end
 
-	release_worker_lock(worker_token)
-	worker_pid = nil
-	worker_token = nil
+	clear_worker()
 	return true
 end
 
@@ -700,6 +711,18 @@ local function start_capture_worker()
 
 	worker_pid = tonumber(pid)
 	worker_token = token
+	local fd = ffi.C.pidfd_open(pid, 0)
+	if fd >= 0 then
+		-- LuaSocket accepts pollable objects implementing getfd and dirty.
+		worker_exit = {
+			getfd = function()
+				return fd
+			end,
+			dirty = function()
+				return false
+			end,
+		}
+	end
 	write_file(worker_lock_dir .. "/owner", tostring(worker_pid) .. "\t" .. token)
 end
 
@@ -717,15 +740,17 @@ local function enqueue_event(line)
 	local capture_id = tostring(now_ms()) .. "_" .. event_type
 	write_file(workspace_change_file, capture_id)
 	write_pending_event(capture_id, line)
-	start_capture_worker()
+	return true
 end
 
 run_capture_worker = function()
 	-- The reader overwrites pending state while this worker captures the latest event.
 	while true do
-		local pending_event = kit:read_file(pending_event_file)
-		if pending_event then
-			remove_file(pending_event_file)
+		-- Claim atomically: a new event arriving between read and unlink must survive.
+		local claimed = pending_event_file .. ".processing"
+		if os.rename(pending_event_file, claimed) then
+			local pending_event = kit:read_file(claimed) or ""
+			remove_file(claimed)
 			local capture_id, line = pending_event:match("^([^\t]+)\t(.*)$")
 			if capture_id and line then
 				handle_event(line, capture_id, true)
@@ -753,9 +778,7 @@ local function stop_capture_worker()
 	ffi.C.kill(-worker_pid, sigkill)
 	local status = ffi.new("int[1]")
 	ffi.C.waitpid(worker_pid, status, 0)
-	release_worker_lock(worker_token)
-	worker_pid = nil
-	worker_token = nil
+	clear_worker()
 end
 
 local function run_event_loop()
@@ -763,7 +786,7 @@ local function run_event_loop()
 	while true do
 		local ok, client = pcall(kit.connect_events, kit, {
 			connect_timeout = event_reconnect_delay_s,
-			read_timeout = event_read_timeout_s,
+			read_timeout = 0,
 		})
 		if not ok then
 			if connection_failed == false then
@@ -776,29 +799,38 @@ local function run_event_loop()
 				log("event socket reconnected")
 				connection_failed = false
 			end
+			local partial = ""
+			local retry_pending = true
 			while true do
-				reap_capture_worker()
-				local line, err, partial = client:receive("*l")
-				line = line or partial
-				if line and line ~= "" then
-					enqueue_event(line)
-				end
-				if err == "timeout" then
-					if kit:read_file(pending_event_file) then
+				if reap_capture_worker() or retry_pending then
+					retry_pending = false
+					if not worker_pid and kit:read_file(pending_event_file) then
 						start_capture_worker()
+						retry_pending = not worker_pid
 					end
-				elseif err == "closed" then
-					client:close()
-					log("event socket closed; retrying")
-					connection_failed = true
-					socket.sleep(event_reconnect_delay_s)
-					break
-				elseif err then
-					client:close()
-					log("event socket read failed; retrying")
-					connection_failed = true
-					socket.sleep(event_reconnect_delay_s)
-					break
+				end
+				local readers = { client }
+				local timeout
+				if worker_exit then
+					readers[2] = worker_exit
+				elseif worker_pid or retry_pending then
+					timeout = worker_retry_s
+				end
+
+				local ready = socket.select(readers, nil, timeout)
+				if ready[client] then
+					local line, err, fragment = client:receive("*l", partial)
+					partial = fragment or ""
+					if line and line ~= "" and enqueue_event(line) then
+						retry_pending = not worker_pid
+					end
+					if err and err ~= "timeout" then
+						client:close()
+						log("event socket " .. tostring(err) .. "; retrying")
+						connection_failed = true
+						socket.sleep(event_reconnect_delay_s)
+						break
+					end
 				end
 			end
 		end

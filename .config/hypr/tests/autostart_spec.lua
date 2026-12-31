@@ -32,24 +32,29 @@ describe("session autostart", function()
 		end
 		local original_hl, original_getenv = _G.hl, os.getenv
 		local events, commands = {}, {}
-		_G.hl = {
+		-- The fixture implements only the Hyprland API that autostart calls.
+		rawset(_G, "hl", {
 			on = function(name, callback)
 				events[name] = callback
 			end,
 			exec_cmd = function(command)
 				commands[#commands + 1] = command
 			end,
-		}
-		os.getenv = function()
+		})
+		rawset(os, "getenv", function()
 			return nil
-		end
+		end)
 		local ok, err = pcall(function()
 			assert(loadfile(config_dir .. "/autostart.lua"))()
 			events["hyprland.start"]()
 			assert.are.equal("uwsm finalize", commands[1])
 			assert.is_true(#commands > 1)
+			local swaync_launcher =
+				"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync "
+			assert(table.concat(commands, "\n"):find(swaync_launcher, 1, true), "missing SwayNC blur workaround")
 		end)
-		_G.hl, os.getenv = original_hl, original_getenv
+		rawset(_G, "hl", original_hl)
+		rawset(os, "getenv", original_getenv)
 		for name in pairs(modules) do
 			package.loaded[name] = saved[name]
 		end

@@ -154,13 +154,14 @@ SYSTEMD_HYPRLAND_INSTANCE_SIGNATURE=current-instance HYPRLAND_INSTANCE_SIGNATURE
   FIXTURE_LOG="$restart_log" "$repo_root/runtime/desktop/restart-daemons.sh"
 # The recovery script intentionally launches replacements in the background.
 # Wait for every launcher stub before assertions or fixture cleanup can race it.
-wait_for_log_count "$restart_log" uwsm-app 13
+wait_for_log_count "$restart_log" uwsm-app 12
 assert_contains "$restart_log" 'pkill -f gaming-session-watchdog'
 assert_contains "$restart_log" 'pgrep -f gaming-session-watchdog\.(sh|lua)'
 assert_contains "$restart_log" "uwsm-app -s b -- $home_dir/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh"
 assert_contains "$restart_log" 'uwsm-env current-instance'
 assert_not_contains "$restart_log" 'uwsm-env stale-instance'
 assert_contains "$restart_log" 'uwsm-app -s s -- atuin daemon start'
+assert_contains "$restart_log" "uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c $home_dir/.config/swaync/config.json -s $home_dir/.config/swaync/style.css"
 assert_not_contains "$restart_log" 'minimized-state-daemon'
 assert_not_contains "$restart_log" 'pkill -f custom-layout-drag-resize'
 assert_not_contains "$restart_log" 'pkill -f gamescope-clipboard-sync'
@@ -182,7 +183,7 @@ if (( SECONDS > 2 )); then
   printf 'reset-desktop shutdown waits ran serially (%ss)\n' "$SECONDS" >&2
   exit 1
 fi
-wait_for_log_count "$reset_log" uwsm-app 6
+wait_for_log_count "$reset_log" uwsm-app 5
 wait_for_log_count "$reset_log" swaync-client 2
 assert_contains "$reset_log" 'waybar-process.sh running'
 assert_contains "$reset_log" 'hyprctl reload'

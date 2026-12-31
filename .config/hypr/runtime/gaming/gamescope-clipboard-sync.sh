@@ -21,6 +21,28 @@ log() {
   printf 'gamescope-clipboard-sync: %s\n' "$1" >> "$LOG_FILE"
 }
 
+list_xwayland_displays() {
+  declare -A found=()
+  local line
+
+  while IFS= read -r line; do
+    while [[ "$line" =~ :([0-9]+) ]]; do
+      found[":${BASH_REMATCH[1]}"]=1
+      line="${line#*:"${BASH_REMATCH[1]}"}"
+    done
+  done < <(pgrep -u "$UID" -af 'Xwayland.*-terminate.*-force-xrandr-emulation' || true)
+
+  printf '%s\n' "${!found[@]}"
+}
+
+write_x11_clipboard() {
+  local display="$1"
+  local value="$2"
+
+  printf '%s' "$value" | DISPLAY="$display" xclip -selection clipboard -in >/dev/null 2>&1 || true
+  printf '%s' "$value" | DISPLAY="$display" xclip -selection primary -in >/dev/null 2>&1 || true
+}
+
 if [[ "${1:-}" == "--sync-wayland-value" ]]; then
   mkdir -p "$RUNTIME_DIR"
   value="$(cat)"
@@ -34,31 +56,17 @@ if [[ "${1:-}" == "--sync-wayland-value" ]]; then
   printf '%s' "$value" > "$last_value_tmp"
   mv -f "$last_value_tmp" "$LAST_VALUE_FILE"
 
-  declare -A displays=()
-  while IFS= read -r line; do
-    while [[ "$line" =~ :([0-9]+) ]]; do
-      displays[":${BASH_REMATCH[1]}"]=1
-      line="${line#*:"${BASH_REMATCH[1]}"}"
-    done
-  done < <(pgrep -af 'Xwayland.*-terminate.*-force-xrandr-emulation' || true)
-
-  if [[ ${#displays[@]} -eq 0 ]]; then
-    log "watch event skipped: no gamescope xwayland displays"
-    exit 0
-  fi
-
-  for display in "${!displays[@]}"; do
-    printf '%s' "$value" | DISPLAY="$display" xclip -selection clipboard -in >/dev/null 2>&1 || true
-    printf '%s' "$value" | DISPLAY="$display" xclip -selection primary -in >/dev/null 2>&1 || true
-  done
-
-  log "watch event synced bytes=${#value} displays=${#displays[@]}"
+  while IFS= read -r display; do
+    [[ -n "$display" ]] || continue
+    write_x11_clipboard "$display" "$value"
+  done < <(list_xwayland_displays)
 
   exit 0
 fi
 
 LOCK_FILE="$RUNTIME_DIR/gamescope-clipboard-sync.lock"
-DISPLAY_CHECK_INTERVAL="${DISPLAY_CHECK_INTERVAL:-5}"
+watch_pid=""
+event_pid=""
 # shellcheck disable=SC2034
 daemon_lifecycle_name="gamescope-clipboard-sync"
 # shellcheck disable=SC2034
@@ -79,6 +87,10 @@ if ! flock -n 9; then
 fi
 
 cleanup() {
+  if [[ -n "$event_pid" ]]; then
+    kill -TERM "$event_pid" 2>/dev/null || true
+    wait "$event_pid" 2>/dev/null || true
+  fi
   if [[ -n "${watch_pid:-}" ]]; then
     kill -TERM "$watch_pid" 2>/dev/null || true
     wait "$watch_pid" 2>/dev/null || true
@@ -95,13 +107,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'lifecycle_signal=INT; exit 0' INT
 trap 'lifecycle_signal=TERM; exit 0' TERM
-
-if command -v wl-copy >/dev/null 2>&1; then
-  :
-else
-  log "wl-copy not found; exiting"
-  exit 0
-fi
 
 if command -v wl-paste >/dev/null 2>&1; then
   :
@@ -121,84 +126,40 @@ log "started pid=$$ wayland=${WAYLAND_DISPLAY:-unset} x11=${DISPLAY:-unset}"
 daemon_lifecycle_record_running ""
 lifecycle_started=1
 
-list_xwayland_displays() {
-  declare -A displays=()
-  local line
-
-  while IFS= read -r line; do
-    while [[ "$line" =~ :([0-9]+) ]]; do
-      displays[":${BASH_REMATCH[1]}"]=1
-      line="${line#*:"${BASH_REMATCH[1]}"}"
-    done
-  done < <(pgrep -af 'Xwayland.*-terminate.*-force-xrandr-emulation' || true)
-
-  printf '%s\n' "${!displays[@]}"
-}
-
-has_xwayland_displays() {
-  [[ -n "$(list_xwayland_displays)" ]]
-}
-
-read_wayland_clipboard() {
-  wl-paste --no-newline --type text 2>/dev/null || true
-}
-
-write_x11_clipboard() {
-  local display="$1"
-  local value="$2"
-
-  printf '%s' "$value" | DISPLAY="$display" xclip -selection clipboard -in >/dev/null 2>&1 || true
-  printf '%s' "$value" | DISPLAY="$display" xclip -selection primary -in >/dev/null 2>&1 || true
-}
-
-sync_wayland_value_to_x11() {
-  local value="$1"
-  local wrote=0
-
-  if [[ -z "$value" ]]; then
-    return
+# Keep the lifecycle lock in this process only. The event reader watches
+# the display sockets and the wl-paste child's exit, not the clipboard.
+coproc EVENTS { exec luajit "$(dirname "$SCRIPT_PATH")/gamescope-display-events.lua" 9>&-; }
+event_pid=$EVENTS_PID
+previous_displays=""
+while IFS= read -r reason <&"${EVENTS[0]}"; do
+  if [[ -n "$watch_pid" ]] && { [[ "$reason" == watcher-exit ]] || ! kill -0 "$watch_pid" 2>/dev/null; }; then
+    wait "$watch_pid" 2>/dev/null || true
+    watch_pid=""
+    sleep 1
   fi
 
-  while IFS= read -r display; do
-    [[ -n "$display" ]] || continue
-    write_x11_clipboard "$display" "$value"
-    wrote=1
-  done < <(list_xwayland_displays)
-
-  if [[ $wrote -eq 1 ]]; then
-    log "sync wayland->x11 bytes=${#value}"
-  else
-    log "sync skipped: no xwayland displays"
-  fi
-}
-
-while true; do
-  if ! has_xwayland_displays; then
-    sleep "$DISPLAY_CHECK_INTERVAL"
-    continue
-  fi
-
-  log "active"
-  initial_wayland_value="$(read_wayland_clipboard)"
-  sync_wayland_value_to_x11 "$initial_wayland_value"
-
-  wl-paste --type text --watch bash "$SCRIPT_PATH" --sync-wayland-value 9>&- >/dev/null 2>&1 &
-  watch_pid=$!
-
-  while kill -0 "$watch_pid" 2>/dev/null; do
-    if ! has_xwayland_displays; then
-      log "paused: no xwayland displays"
+  displays="$(list_xwayland_displays)"
+  if [[ -z "$displays" ]]; then
+    if [[ -n "$watch_pid" ]]; then
       kill -TERM "$watch_pid" 2>/dev/null || true
       wait "$watch_pid" 2>/dev/null || true
       watch_pid=""
-      break
+      log "paused: no xwayland displays"
     fi
-
-    sleep "$DISPLAY_CHECK_INTERVAL"
-  done
-
-  if [[ -n "${watch_pid:-}" ]]; then
-    wait "$watch_pid" 2>/dev/null || true
-    watch_pid=""
+  elif [[ -z "$watch_pid" || "$displays" != "$previous_displays" ]]; then
+    value="$(wl-paste --no-newline --type text 2>/dev/null || true)"
+    if [[ -n "$value" ]]; then
+      while IFS= read -r display; do
+        write_x11_clipboard "$display" "$value"
+      done <<< "$displays"
+    fi
+    unset value
+    if [[ -z "$watch_pid" ]]; then
+      log "active"
+      wl-paste --type text --watch bash "$SCRIPT_PATH" --sync-wayland-value 9>&- >/dev/null 2>&1 &
+      watch_pid=$!
+    fi
   fi
+  previous_displays="$displays"
+  printf '%s\n' "${watch_pid:-0}" >&"${EVENTS[1]}"
 done

@@ -80,7 +80,8 @@ local commands = {
 	background(paths.runtime_script("gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh")),
 	background(paths.runtime_script("gaming/gamescope-clipboard-sync.sh")),
 	session("hyprpaper"),
-	session("swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css"),
+	-- Keep Hyprland's layer blur until SwayNC can request GTK blur regions for toasts.
+	"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css",
 	session(ags_command),
 	background(paths.runtime_script("desktop/night-light.sh") .. " daemon"),
 	paths.runtime_script("startup/startup-desktop-ready.sh"),

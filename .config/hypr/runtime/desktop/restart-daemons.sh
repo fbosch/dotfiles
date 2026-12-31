@@ -187,5 +187,5 @@ uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/picture-in-picture.sh &
 uwsm-app -s b -- ~/.config/hypr/runtime/desktop/night-light.sh daemon &
 uwsm-app -s s -- ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
 uwsm-app -s s -- hyprpaper &
-uwsm-app -s s -- swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css &
+uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css &
 uwsm-app -s s -- ~/.config/ags/start-daemons.sh &
