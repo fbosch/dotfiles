@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -25,8 +26,6 @@ import {
 } from "./patch-targets";
 
 const agentRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const patchDirectory = resolve(agentRoot, "patches");
-const patchManifest = resolve(patchDirectory, "targets.tsv");
 const patchPackage = resolve(agentRoot, "node_modules/patch-package/index.js");
 
 function readObject(path: string): Record<string, unknown> {
@@ -57,7 +56,9 @@ interface InstalledPackagePatch {
   targets: ReturnType<typeof planPackagePatchTargets>["targets"];
 }
 
-export function applyPiPatches(root: string, required = true): number {
+export function applyPiPatches(root: string, required = true, agentDependencies = false): number {
+  const patchDirectory = resolve(agentRoot, agentDependencies ? "patches/agent" : "patches");
+  const patchManifest = resolve(patchDirectory, "targets.tsv");
   root = realpathSync(root);
   const packagePatches = discoverPackagePatches(patchDirectory);
   const targetManifest = readPackagePatchTargets(patchManifest);
@@ -138,8 +139,27 @@ export function applyPiPatches(root: string, required = true): number {
       assertPostimageTargets(resolve(preflightRoot, "node_modules", patch.name), targets);
     }
 
-    const applied = invokePatchPackage(root);
-    if (applied.exitCode !== 0) return applied.exitCode;
+    if (agentDependencies) {
+      // Bun may hard-link files to its shared cache. Publish only verified
+      // replacements by rename; never let patch-package edit those links.
+      for (const { patch, targets } of installedPackages) {
+        for (const target of targets) {
+          if (!target.before || !target.after) throw new Error("Agent patches must replace existing files");
+          const destination = resolve(root, "node_modules", patch.name, target.path);
+          const staging = mkdtempSync(join(dirname(destination), ".patch-"));
+          try {
+            const staged = join(staging, "replacement");
+            copyFileSync(resolve(preflightRoot, "node_modules", patch.name, target.path), staged);
+            renameSync(staged, destination);
+          } finally {
+            rmSync(staging, { recursive: true, force: true });
+          }
+        }
+      }
+    } else {
+      const applied = invokePatchPackage(root);
+      if (applied.exitCode !== 0) return applied.exitCode;
+    }
     for (const { patch, targets } of installedPackages) {
       assertPostimageTargets(resolve(root, "node_modules", patch.name), targets);
     }
@@ -150,6 +170,10 @@ export function applyPiPatches(root: string, required = true): number {
 }
 
 export function runPiNpm(args: string[], cwd = process.cwd()): number {
+  if (args[0] === "--apply-agent-patches") {
+    if (args.length !== 1) throw new Error("Usage: pi-npm --apply-agent-patches");
+    return applyPiPatches(agentRoot, true, true);
+  }
   if (args[0] === "--apply-patches") {
     if (args.length > 2) throw new Error("Usage: pi-npm --apply-patches [install-root]");
     return applyPiPatches(resolve(cwd, args[1] ?? resolve(agentRoot, "npm")));

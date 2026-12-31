@@ -35,6 +35,7 @@ function fixture() {
     options?.onTrace?.({
       budgetMs: options.timeoutMs ?? 0, preparationMs: 1, sanitizeMs: 2,
       stringsScanned: 3, staticCacheHits: 4,
+      sanitizerWorker: { queueMs: 1, detectorMs: 1, overheadMs: 0, messages: 1 },
       eventLoopDelayMs: 3, overrunMs: 4, attempts: [], skipped: [],
     });
     return { ok: false, stage: "request", reason: "timeout" };

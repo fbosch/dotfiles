@@ -16,7 +16,13 @@ Run `/reload` once after installing this extension. The policy re-reads settings
 
 Pi starts a reusable local worker to scan strings for sensitive data. Interactive startup warms it with a fixed sample if classification is enabled. Other sessions start it on demand. Warmup sends no provider request. A prompt submitted immediately can still pay part of the initialization cost.
 
-Pi checks secret fields before passing individual strings to the worker. Cancelling a request removes its queued scans and discards any active result. A failed worker blocks dispatch for affected requests. The next scan starts a replacement. Session shutdown stops the worker.
+Pi checks secret fields before sending the worker one batch of distinct uncached strings. The worker scans each string separately. Cancellation removes queued work and stops an active batch between strings. Pi discards incomplete results. If the worker fails, affected requests stop before provider dispatch and the next scan starts a replacement. Session shutdown stops the worker.
+
+In `classifier.latest.trace.sanitizerWorker`, `messages` counts batches sent and `queueMs` measures time waiting for the worker. For completed batches, `detectorMs` measures elapsed time inside the worker's scan loop. `overheadMs` is the rest of the round trip, including worker startup, message transfer and scheduling. These durations are part of `sanitizeMs`, not additional time. A cancelled batch may lack a completed timing sample.
+
+Check `worker.patch` for `applied`, `original` or `unknown`. At startup the worker compares the resolved package's `src/personal-evidence.js` hash with the reviewed manifest. It reports its runtime, thread ID, agent-relative entry path, package version and SHA-256 when available. `batch` counts scans on that worker, including warmup.
+
+`inputChars` and `maxStringChars` count UTF-16 code units sent to the detector, not tokens or prompt contents. `cpuMs` measures CPU used by the worker thread during the scan, or is null when unsupported. A gap between `detectorMs` and `cpuMs` can include scheduling delays and asynchronous waits. It does not prove CPU contention.
 
 ## Input-aware routing
 

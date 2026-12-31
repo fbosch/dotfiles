@@ -14,6 +14,7 @@
     "audit": "fallow --only dead-code --fail-on-issues",
     "benchmark:startup": "bash benchmarks/startup.sh",
     "patch:packages": "bun lib/pi-npm.ts --apply-patches",
+    "postinstall": "bun lib/pi-npm.ts --apply-agent-patches",
     "benchmark:toon": "bun benchmarks/toon-heuristic.ts",
     "benchmark:skill-selection": "bun benchmarks/skill-selection-offline.ts",
     "benchmark:advisory-pairs": "bun benchmarks/advisory-pairs.ts",

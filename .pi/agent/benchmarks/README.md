@@ -193,7 +193,16 @@ Run `bun run --cwd .pi/agent benchmark:classifier-schedule` for a fresh-process 
 
 ## Classifier startup
 
+Run `bun run --cwd .pi/agent benchmark:classifier-startup --regex` with Node, Bun and `patch` available. This compares the original and precompiled name detectors on both runtimes. It verifies the package hashes, checks synthetic name and credential fixtures in both orders, and compares sanitized advisory strings across seven alternating pairs. Only a temporary copy is patched or reversed. No hosted calls are made.
+
+Use `bun run --cwd .pi/agent benchmark:classifier-startup --worker` to compare the production worker under Node and Bun. Each runtime starts a fresh worker, scans a full batch, then repeats cached and uncached synthetic inputs on that worker. The report includes worker identity, batch size, queue, scan, thread CPU and round-trip timings. This offline probe does not measure contention from a running Pi session.
+Use `bun run --cwd .pi/agent benchmark:classifier-startup --detectors` to profile the installed sanitizer offline under Node and Bun. The benchmark passes the distinct strings from two synthetic advisories to isolated child processes over stdin. It compares seven alternating plain and instrumented runs per input, checks redacted outputs for equality and reports Gitleaks and Secretlint rule timings in milliseconds. Rule totals cover only the reported instrumentation and may overlap.
+
+A separate pass times construction of the four name-detection expressions. The Node process also samples CPU activity and reports the top call sites as percentages. No input text or CPU profile is written to disk. The constructor labels depend on the installed sanitizer's pattern definitions. Check those labels after upgrades.
+
 Run `bun run --cwd .pi/agent benchmark:classifier-startup --cache` for one cold fill and ten alternating pairs with and without static question reuse. Each pair uses a distinct synthetic prompt and checks that the serialized provider requests match. The local mock stops at transport, so these timings exclude the network.
+
+Use `--batch` instead to compare individual worker messages with one batch on the same worker. The benchmark alternates execution order, tests ten pairs with cached questions and ten without, and checks that each pair produces identical serialized provider input. The first cold fill is reported separately. This isolates message granularity, not hosted inference or competing TUI extensions.
 
 Run `bun run --cwd .pi/agent benchmark:classifier-startup` in a fresh process for each sample. The benchmark builds a combined advisory packet, uses synthetic credentials and stops at a mocked HTTP response. It measures local work, not network latency or TUI responsiveness.
 

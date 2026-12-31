@@ -1,4 +1,5 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import type { ScanTiming } from "./classifier-sanitizer";
 
 type Phase = "providerSetup" | "network" | "response";
 
@@ -24,6 +25,7 @@ export interface ClassifierTrace {
   sanitizeMs: number;
   stringsScanned: number;
   staticCacheHits: number;
+  sanitizerWorker: ScanTiming;
   eventLoopDelayMs: number;
   overrunMs: number;
   attempts: AttemptTrace[];
@@ -38,6 +40,7 @@ export function startTrace(budgetMs: number, start: number) {
   const data: ClassifierTrace = {
     budgetMs, preparationMs: 0, sanitizeMs: 0, eventLoopDelayMs: 0, overrunMs: 0,
     stringsScanned: 0, staticCacheHits: 0, attempts: [], skipped: [],
+    sanitizerWorker: { queueMs: 0, detectorMs: 0, overheadMs: 0, messages: 0 },
   };
   return {
     data,

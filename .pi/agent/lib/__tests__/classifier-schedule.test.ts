@@ -166,7 +166,7 @@ test("slow primary and secondary cannot consume the third model's entire deadlin
 test("a redaction timeout cannot dispatch a late request", async () => {
   const f = fixture();
   const detector = await getClassifierSanitizer();
-  const scan = spyOn(detector, "sanitize").mockImplementation(() => new Promise(() => {}));
+  const scan = spyOn(detector, "sanitizeBatch").mockImplementation(() => new Promise(() => {}));
   try {
     const traces: ClassifierTrace[] = [];
     expect(await f.request(f.registry, input, { timeoutMs: 30, onTrace: t => traces.push(t) }))
@@ -214,13 +214,13 @@ test("a gated fallback reuses only this request's redactions", async () => {
     return ++attempt % 2 ? { ...result, stopReason: "error", answers: {} } : result;
   };
   const restore = installClassifierGate(f.registry, { cwd: f.root, isProjectTrusted: () => false }, f.root);
-  const scan = spyOn(await getClassifierSanitizer(), "sanitize");
+  const scan = spyOn(await getClassifierSanitizer(), "sanitizeBatch");
   try {
     f.release();
     expect((await f.request(f.registry, input)).ok).toBe(true);
-    expect(scan.mock.calls.filter(([text]) => text === "Synthetic request")).toHaveLength(1);
+    expect(scan.mock.calls.filter(([values]) => values.includes("Synthetic request"))).toHaveLength(1);
     expect((await f.request(f.registry, input)).ok).toBe(true);
-    expect(scan.mock.calls.filter(([text]) => text === "Synthetic request")).toHaveLength(2);
+    expect(scan.mock.calls.filter(([values]) => values.includes("Synthetic request"))).toHaveLength(2);
     expect(attempt).toBe(4);
   } finally {
     scan.mockRestore();
@@ -235,7 +235,7 @@ for (const gated of [false, true]) {
     const restore = gated
       ? installClassifierGate(f.registry, { cwd: f.root, isProjectTrusted: () => false }, f.root)
       : undefined;
-    const scan = spyOn(await getClassifierSanitizer(), "sanitize");
+    const scan = spyOn(await getClassifierSanitizer(), "sanitizeBatch");
     const traces: ClassifierTrace[] = [];
     const scope = { kind: "advisory" } as const;
     const run = async (packet: ClassifierRequestContext, advisoryScope = scope) => {
@@ -247,7 +247,9 @@ for (const gated of [false, true]) {
       expect(await run(input)).toMatchObject({ staticCacheHits: 0 });
       // The protocol type, instructions, and two criteria are distinct static strings.
       expect(await run(input)).toMatchObject({ staticCacheHits: 4, stringsScanned: 1 });
-      expect(scan.mock.calls.filter(([value]) => value === "Synthetic request")).toHaveLength(2);
+      expect(scan.mock.calls.map(([values]) => values)).toEqual([
+        ["Synthetic request", "bool", "Is this synthetic?", "Yes", "No"], ["Synthetic request"],
+      ]);
       const changed = structuredClone(input);
       const question = changed.questions.gate;
       if (!question) throw new Error("Missing test question");
@@ -255,7 +257,7 @@ for (const gated of [false, true]) {
       expect(await run(changed)).toMatchObject({ staticCacheHits: 3, stringsScanned: 2 });
       // A prompt equal to a cached instruction must still pass through the detector.
       await run({ ...input, state: { request: "Revised description" } });
-      expect(scan.mock.calls.filter(([value]) => value === "Revised description")).toHaveLength(2);
+      expect(scan.mock.calls.filter(([values]) => values.includes("Revised description"))).toHaveLength(2);
       expect(await run(input, { kind: "advisory" })).toMatchObject({ staticCacheHits: 0 });
       await f.request(f.registry, input, { onTrace: t => traces.push(t) });
       expect(traces.at(-1)?.staticCacheHits).toBe(0);
@@ -271,11 +273,11 @@ test("redacted question values must be scanned again on every advisory", async (
   const f = fixture();
   f.release();
   const detector = await getClassifierSanitizer();
-  const original = detector.sanitize.bind(detector);
+  const original = detector.sanitizeBatch.bind(detector);
   const scope = { kind: "advisory" } as const;
-  const scan = spyOn(detector, "sanitize").mockImplementation(async value => {
-    const result = await original(value);
-    return value === "Is this synthetic?" ? { ...result, text: "[REDACTED]" } : result;
+  const scan = spyOn(detector, "sanitizeBatch").mockImplementation(async values => {
+    const result = await original(values);
+    return result.map((safe, i) => values[i] === "Is this synthetic?" ? "[REDACTED]" : safe);
   });
   const classify = f.registry.classify;
   const sent: string[] = [];
@@ -285,7 +287,7 @@ test("redacted question values must be scanned again on every advisory", async (
   };
   try {
     for (let i = 0; i < 2; i++) await f.request(f.registry, input, { advisoryScope: scope });
-    expect(scan.mock.calls.filter(([value]) => value === "Is this synthetic?")).toHaveLength(2);
+    expect(scan.mock.calls.filter(([values]) => values.includes("Is this synthetic?"))).toHaveLength(2);
     expect(sent).toHaveLength(2);
     for (const packet of sent) expect(packet).toContain("[REDACTED]");
   } finally {
@@ -298,10 +300,10 @@ test("a failed detector pass cannot publish partial static cache entries", async
   f.release();
   const advisoryScope = { kind: "advisory" } as const;
   const detector = await getClassifierSanitizer();
-  const original = detector.sanitize.bind(detector);
-  const scan = spyOn(detector, "sanitize").mockImplementation(async value => {
-    if (value === "No") throw new Error("Synthetic detector failure");
-    return original(value);
+  const original = detector.sanitizeBatch.bind(detector);
+  const scan = spyOn(detector, "sanitizeBatch").mockImplementation(async values => {
+    if (values.includes("No")) throw new Error("Synthetic detector failure");
+    return original(values);
   });
   try {
     expect((await f.request(f.registry, input, { advisoryScope })).ok).toBe(false);

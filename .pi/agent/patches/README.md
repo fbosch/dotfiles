@@ -14,6 +14,12 @@ Pi runtime and dependency patches live in `~/nixos/modules/development/ai/pi/` a
 
 Keep these patches here rather than editing Pi's installed packages without a reproducible source.
 
+## Agent dependencies
+
+Bun runs `bun lib/pi-npm.ts --apply-agent-patches` after installing the agent's dependencies. This uses the separate `patches/agent/targets.tsv` inventory. The runner patches a disposable copy and verifies its hash before replacing each installed file by rename. Editing the installed file in place could also modify Bun's hard-linked package cache.
+
+The patch for `@link-foundation/sensitive-data-sanitizer@2.3.3` moves the four name expressions out of `detectNames`. It relies on `eachMatch` resetting and restoring `lastIndex`. Recheck that behavior on upgrades. Retire this patch when the upstream package reuses those expressions. If install scripts were disabled, run `bun run --cwd .pi/agent postinstall` explicitly.
+
 ## Installation
 
 1. Run `just install-pi` to install the pinned tooling, including

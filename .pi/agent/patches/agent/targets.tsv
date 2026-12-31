@@ -1,0 +1,2 @@
+# Agent dependencies installed by Bun, separate from Pi's npm extensions.
+package	@link-foundation/sensitive-data-sanitizer	@link-foundation+sensitive-data-sanitizer+2.3.3.patch	src/personal-evidence.js	d84c2342c7ebff54716aeb2b4eb622a5ddc4330ace2b7d184c05ec765ebcea4a	f95ed83b2fd6db116d6bfb6fc17671d63cd24c1ef2bedc344f1752aef9f2cebb

@@ -1,4 +1,6 @@
 import { equal } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { ClassifierTrace } from "../lib/classifier-timing";
 import { routingRequest } from "../extensions/agent-routing/policy";
@@ -68,8 +70,59 @@ async function measure() {
       if (!trace || !packet) throw new Error("Missing trace or transport payload");
       const { sanitizeMs, stringsScanned, staticCacheHits, eventLoopDelayMs } = trace;
       return { packet, result: { gateMs: Math.round(dispatch - start), providerMs: Math.round(fetchAt - dispatch),
-        sanitizeMs, stringsScanned, staticCacheHits, eventLoopDelayMs } };
+        sanitizeMs, stringsScanned, staticCacheHits, eventLoopDelayMs, ...trace.sanitizerWorker } };
     };
+    if (mode === "--detectors" || mode === "--regex" || mode === "--worker") {
+      const detector = getClassifierSanitizer();
+      const batch = detector.sanitizeBatch.bind(detector);
+      const samples: string[][] = [];
+      try {
+        detector.sanitizeBatch = (values, signal, timing) => {
+          samples.push([...values]);
+          return batch(values, signal, timing);
+        };
+        await run(true);
+        await run(true, 1);
+      } finally {
+        detector.sanitizeBatch = batch;
+      }
+      equal(samples.length, 2);
+      const input = JSON.stringify({ uncached: samples[0], cached: samples[1] });
+      const results = [];
+      for (const runtime of ["node", process.execPath]) {
+        const file = fileURLToPath(new URL(`./classifier-${mode.slice(2)}.mjs`, import.meta.url));
+        const output = execFileSync(runtime, [file], { input, encoding: "utf8", timeout: 60000 });
+        results.push(JSON.parse(output));
+      }
+      return { results };
+    }
+    if (mode === "--batch") {
+      const first = await run(true);
+      const detector = getClassifierSanitizer();
+      const batch = detector.sanitizeBatch.bind(detector);
+      const pairs = [];
+      // Replay one message per string against the same worker and detector.
+      const serial: typeof batch = async (values, signal, timing) => {
+        const results: string[] = [];
+        for (const value of values) results.push(...await batch([value], signal, timing));
+        return results;
+      };
+      try {
+        for (const cached of [true, false]) {
+          for (let i = 1; i <= 10; i++) {
+            detector.sanitizeBatch = i % 2 ? serial : batch;
+            const a = await run(cached, i);
+            detector.sanitizeBatch = i % 2 ? batch : serial;
+            const b = await run(cached, i);
+            equal(a.packet, b.packet, "Sanitized classifier payload changed");
+            pairs.push({ cached, serial: i % 2 ? a.result : b.result, batch: i % 2 ? b.result : a.result });
+          }
+        }
+      } finally {
+        detector.sanitizeBatch = batch;
+      }
+      return { first: first.result, pairs };
+    }
     if (mode === "--cache") {
       const first = await run(true);
       const pairs = [];

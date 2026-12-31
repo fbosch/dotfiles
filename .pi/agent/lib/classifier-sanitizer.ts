@@ -1,9 +1,26 @@
 import { Worker } from "node:worker_threads";
 
+export interface ScanTiming {
+  queueMs: number;
+  detectorMs: number;
+  overheadMs: number;
+  messages: number;
+  worker?: { runtime: string; threadId: number; patch: string; version?: string; path?: string; sha256?: string };
+  batch?: number;
+  cpuMs?: number | null;
+  inputChars?: number;
+  maxStringChars?: number;
+}
+
 interface Scan {
   id: number;
-  value: string;
-  finish: (text?: string, error?: Error) => void;
+  values: readonly string[];
+  count: number;
+  cancelled: Int32Array;
+  queued: number;
+  sent: number;
+  timing?: ScanTiming;
+  finish: (texts?: string[], error?: Error) => void;
 }
 
 function startWorker() {
@@ -35,15 +52,47 @@ export class ClassifierSanitizer {
     worker.on("message", (reply: unknown) => {
       if (worker !== this.worker) return;
       const scan = this.active;
-      if (!scan || !reply || typeof reply !== "object" || !("id" in reply) || reply.id !== scan.id ||
-          !("text" in reply) || typeof reply.text !== "string") {
+      if (!scan || !reply || typeof reply !== "object" || !("id" in reply) || reply.id !== scan.id) {
         failed();
         return;
       }
       clearTimeout(this.timer);
       this.active = undefined;
       if (!this.queue.size) worker.unref();
-      scan.finish(reply.text);
+      if (Atomics.load(scan.cancelled, 0)) {
+        this.pump();
+        return;
+      }
+      if (!("texts" in reply) || !Array.isArray(reply.texts) || reply.texts.length !== scan.count ||
+          !("detectorMs" in reply) || typeof reply.detectorMs !== "number" ||
+          !Number.isFinite(reply.detectorMs) || reply.detectorMs < 0 ||
+          Array.from(reply.texts).some(text => typeof text !== "string")) {
+        scan.finish();
+        failed();
+        return;
+      }
+      if (scan.timing) {
+        scan.timing.detectorMs += reply.detectorMs;
+        scan.timing.overheadMs += Math.max(0, performance.now() - scan.sent - reply.detectorMs);
+        if ("batch" in reply && typeof reply.batch === "number") scan.timing.batch = reply.batch;
+        if ("worker" in reply && reply.worker && typeof reply.worker === "object") {
+          const info = reply.worker;
+          if ("runtime" in info && typeof info.runtime === "string" &&
+              "threadId" in info && typeof info.threadId === "number" &&
+              "patch" in info && typeof info.patch === "string") {
+            scan.timing.worker = {
+              runtime: info.runtime, threadId: info.threadId, patch: info.patch,
+              ...("version" in info && typeof info.version === "string" ? { version: info.version } : {}),
+              ...("sha256" in info && typeof info.sha256 === "string" ? { sha256: info.sha256 } : {}),
+              ...("path" in info && typeof info.path === "string" ? { path: info.path } : {}),
+            };
+          }
+        }
+        const cpu = "cpuMs" in reply ? reply.cpuMs : null;
+        scan.timing.cpuMs = typeof cpu === "number" && Number.isFinite(cpu) && scan.timing.cpuMs !== null
+          ? (scan.timing.cpuMs ?? 0) + cpu : null;
+      }
+      scan.finish(reply.texts);
       this.pump();
     });
     return worker;
@@ -56,31 +105,50 @@ export class ClassifierSanitizer {
     this.queue.delete(next);
     this.active = next;
     try {
+      next.sent = performance.now();
+      if (next.timing) {
+        next.timing.queueMs += next.sent - next.queued;
+        next.timing.messages++;
+        for (const value of next.values) {
+          next.timing.inputChars = (next.timing.inputChars ?? 0) + value.length;
+          next.timing.maxStringChars = Math.max(next.timing.maxStringChars ?? 0, value.length);
+        }
+      }
       const worker = this.worker ?? this.connect();
       worker.ref();
       // A hung detector must not strand every subsequent request.
       this.timer = setTimeout(() => this.close(), 10_000);
-      worker.postMessage({ id: next.id, value: next.value });
-      next.value = "";
+      worker.postMessage({ id: next.id, values: next.values, cancelled: next.cancelled, measure: Boolean(next.timing) });
+      next.values = [];
     } catch {
       this.close();
     }
   }
 
-  sanitize(value: string, signal?: AbortSignal): Promise<{ text: string }> {
+  async sanitize(value: string, signal?: AbortSignal): Promise<{ text: string }> {
+    const [text] = await this.sanitizeBatch([value], signal);
+    if (text === undefined) throw new Error("Missing redaction result");
+    return { text };
+  }
+
+  sanitizeBatch(values: readonly string[], signal?: AbortSignal, timing?: ScanTiming): Promise<string[]> {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted();
+      if (!values.length) return resolve([]);
       const scan: Scan = {
-        id: ++this.nextId, value,
+        id: ++this.nextId, values: [...values], count: values.length,
+        cancelled: new Int32Array(new SharedArrayBuffer(4)), queued: performance.now(), sent: 0,
+        ...(timing ? { timing } : {}),
         finish: (text, error) => {
           signal?.removeEventListener("abort", cancel);
           if (text === undefined) reject(error ?? new Error("Classifier redaction failed"));
-          else resolve({ text });
+          else resolve(text);
         },
       };
       const cancel = () => {
-        // Drop queued work immediately. Drain at most one already-dispatched
-        // string without killing another request's detector or reusing its reply.
+        // A shared flag lets the worker stop between strings even while
+        // detector microtasks prevent it from processing another message.
+        Atomics.store(scan.cancelled, 0, 1);
         this.queue.delete(scan);
         scan.finish(undefined, new DOMException("Classifier scan cancelled", "AbortError"));
       };

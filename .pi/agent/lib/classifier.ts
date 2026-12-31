@@ -373,6 +373,19 @@ interface ScanOptions {
 const questionDigests = new WeakMap<AdvisoryScope, Set<string>>();
 const MAX_QUESTION_DIGESTS = 512;
 
+// Walk values only: question IDs and choice labels are protocol keys.
+function mapStrings(value: JsonValue, apply: (text: string) => string): JsonValue {
+  if (typeof value === "string") return apply(value);
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const next = value.map(item => mapStrings(item, apply));
+    return next.every((item, index) => item === value[index]) ? value : next;
+  }
+  const entries = Object.entries(value);
+  const next = entries.map(([key, child]) => [key, mapStrings(child, apply)] as const);
+  return next.every(([, child], i) => child === entries[i]?.[1]) ? value : Object.fromEntries(next);
+}
+
 async function redactClassifierInput(
   input: ClassifierRequestContext,
   signal?: AbortSignal,
@@ -381,6 +394,7 @@ async function redactClassifierInput(
 ): Promise<ClassifierRequestContext> {
   assertClassifierInput(input);
   const text = redactSecretValues({ state: input.state, questions: input.questions });
+  assertClassifierJson(text.questions);
   const detector = getClassifierSanitizer();
   let known: Set<string> | undefined;
   if (scan?.scope) {
@@ -388,48 +402,50 @@ async function redactClassifierInput(
     questionDigests.set(scan.scope, known);
   }
   const metrics = scan?.trace;
-  const additions = new Set<string>();
-  async function visit(value: unknown, catalog = false): Promise<unknown> {
-    signal?.throwIfAborted();
-    if (typeof value === "string") {
-      const prior = seen.get(value);
-      if (prior !== undefined) return prior;
-      // Hash exact UTF-16 code units so lone surrogates cannot collide with U+FFFD.
-      const digest = catalog && known ? createHash("sha256").update(value, "utf16le").digest("hex") : undefined;
-      if (digest && known?.has(digest)) {
-        if (metrics) metrics.staticCacheHits++;
-        seen.set(value, value);
-        return value;
-      }
-      if (metrics) metrics.stringsScanned++;
-      const { text: safe } = await detector.sanitize(value, signal);
-      signal?.throwIfAborted();
-      if (digest && safe === value) additions.add(digest);
-      seen.set(value, safe);
-      return safe;
+  const pending = new Map<string, string | undefined>();
+  const collect = (value: string, catalog: boolean) => {
+    if (seen.has(value) || pending.has(value)) return value;
+    // Hash exact UTF-16 code units so lone surrogates cannot collide with U+FFFD.
+    const digest = catalog && known ? createHash("sha256").update(value, "utf16le").digest("hex") : undefined;
+    if (digest && known?.has(digest)) {
+      if (metrics) metrics.staticCacheHits++;
+      seen.set(value, value);
+    } else {
+      pending.set(value, digest);
     }
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-      const items = [];
-      for (const item of value) items.push(await visit(item, catalog));
-      return items.every((item, index) => item === value[index]) ? value : items;
-    }
-    // Question IDs and choice labels are protocol keys, not text to rewrite.
-    const entries = Object.entries(value);
-    const sanitized = [];
-    for (const [key, child] of entries) sanitized.push([key, await visit(child, catalog)] as const);
-    return sanitized.every(([, child], i) => child === entries[i]?.[1])
-      ? value
-      : Object.fromEntries(sanitized);
-  }
-  const output = {
-    ...input,
-    state: await visit(text.state),
-    questions: await visit(text.questions, true),
+    return value;
   };
   signal?.throwIfAborted();
-  const unchanged = output.state === input.state && output.questions === input.questions;
+  mapStrings(text.state, value => collect(value, false));
+  mapStrings(text.questions, value => collect(value, true));
+  const values = [...pending.keys()];
+  if (metrics) metrics.stringsScanned = values.length;
+  const results = values.length
+    ? await detector.sanitizeBatch(values, signal, metrics?.sanitizerWorker)
+    : [];
+  signal?.throwIfAborted();
+  if (results.length !== values.length) throw new Error("Incomplete redaction batch");
+  const additions = new Set<string>();
+  for (const [i, value] of values.entries()) {
+    const safe = results[i];
+    if (typeof safe !== "string") throw new Error("Invalid redaction result");
+    const digest = pending.get(value);
+    if (digest && safe === value) additions.add(digest);
+    seen.set(value, safe);
+  }
+  const lookup = (value: string) => {
+    const safe = seen.get(value);
+    if (safe === undefined) throw new Error("Missing redaction result");
+    return safe;
+  };
+  const output = {
+    ...input,
+    state: mapStrings(text.state, lookup),
+    questions: mapStrings(text.questions, lookup),
+  };
+  signal?.throwIfAborted();
   assertClassifierInput(output);
+  const unchanged = output.state === input.state && output.questions === input.questions;
   // Publish only after a complete, uncancelled pass. State always runs first
   // with no cross-request reuse, even if it equals a previous question.
   if (known) {

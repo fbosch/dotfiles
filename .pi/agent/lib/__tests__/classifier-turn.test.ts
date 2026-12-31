@@ -12,7 +12,7 @@ test("rolling turns reuse redactions only for their own live signal", async () =
   if (!model) throw new Error("Missing classifier model");
   const directory = mkdtempSync(join(tmpdir(), "classifier-turn-"));
   const sanitizer = await getClassifierSanitizer();
-  const sanitize = spyOn(sanitizer, "sanitize");
+  const sanitize = spyOn(sanitizer, "sanitizeBatch");
   const original = registry.classify;
   registry.classify = async (target, request) => {
     expect(request.state).toEqual({ text: "Contact: [REDACTED]" });

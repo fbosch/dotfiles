@@ -5,6 +5,7 @@ setDefaultTimeout(20_000);
 
 import {
   cpSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -169,6 +170,26 @@ process.exit(Number(process.env.TEST_NPM_STATUS ?? 0));
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 describe("tracked Pi package patches", () => {
+  test("agent postinstall replaces only reviewed files without mutating Bun's hard links", () => {
+    const patches = join(agent, "patches/agent");
+    const pkg = join(agent, "node_modules/pi-worktrunk");
+    mkdirSync(patches);
+    mkdirSync(pkg);
+    cpSync(manifest, join(pkg, "package.json"));
+    const target = join(pkg, "example.txt");
+    linkSync(example, target);
+    writeFileSync(join(patches, "pi-worktrunk+0.8.0.patch"), patch);
+    const rows = targetRows.filter(row => row.split("\t")[1] === "pi-worktrunk");
+    writeFileSync(join(patches, "targets.tsv"), rows.join("\n"));
+    for (let i = 0; i < 2; i++) {
+      expect(run(["--apply-agent-patches"]).exitCode).toBe(0);
+      expect(readFileSync(target, "utf8")).toBe("patched\n");
+      expect(readFileSync(example, "utf8")).toBe("original\n");
+    }
+    writeFileSync(target, "unexpected\n");
+    expect(run(["--apply-agent-patches"]).exitCode).not.toBe(0);
+    expect(readFileSync(target, "utf8")).toBe("unexpected\n");
+  });
   test("applies with the real patch-package and is idempotent", () => {
     for (let count = 0; count < 2; count++) {
       const result = run(["--apply-patches", install]);
