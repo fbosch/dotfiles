@@ -185,7 +185,15 @@ Each prompt runs in two fresh in-memory Pi sessions in alternating order. The co
 
 The command prints one JSON line per trial and a final summary. Classifier latency runs from prompt start to the last observed classifier response. Delivery measures when the parent first sees advice in model context, so it depends on tool timing. Skill precision and recall count individual skill matches. Only the 17 independent-work and 10 direct-work cases have delegation labels. These labels measure whether suggestions match the intended task structure, not whether delegation improves actual outcomes.
 
+Run `bun run --cwd .pi/agent benchmark:advisory-pairs --trace` to replay the retention audit prompt three times through the combined hooks. This uses hosted classification, synthetic skill fixtures and a scripted parent. It reports phase timings without logging request or response content. It does not reproduce the original session history or competing extensions.
+
+## Classifier deadlines and duplicate requests
+
+Run `bun run --cwd .pi/agent benchmark:classifier-schedule` for a fresh-process check of cold and warm starts, simultaneous identical callers, failed and stalled providers, deadline exhaustion and cooldowns. It uses synthetic credentials and a local transport that responds after 75 ms on successful attempts. The output shows dispatch times relative to request start. These are scheduling measurements, not hosted inference times.
+
 ## Classifier startup
+
+Run `bun run --cwd .pi/agent benchmark:classifier-startup --cache` for one cold fill and ten alternating pairs with and without static question reuse. Each pair uses a distinct synthetic prompt and checks that the serialized provider requests match. The local mock stops at transport, so these timings exclude the network.
 
 Run `bun run --cwd .pi/agent benchmark:classifier-startup` in a fresh process for each sample. The benchmark builds a combined advisory packet, uses synthetic credentials and stops at a mocked HTTP response. It measures local work, not network latency or TUI responsiveness.
 

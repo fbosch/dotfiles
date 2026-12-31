@@ -319,7 +319,7 @@ describe("input-aware classifier routing", () => {
       calls++;
       return new Promise<ClassifierResult>(() => {});
     });
-    expect(await requester()(fake, imageInput, { timeoutMs: 20 })).toMatchObject({
+    expect(await requester()(fake, imageInput, { timeoutMs: 200 })).toMatchObject({
       ok: false,
       reason: "timeout",
     });

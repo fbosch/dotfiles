@@ -84,7 +84,9 @@ export function installAdvisoryBatch(pi: Pick<ExtensionAPI, "events" | "on">) {
   const pending = new WeakMap<Job["key"], Job & { resolve: (value: Promise<ClassifierRequestResult>) => void }>();
   const counts = { requests: 0, combined: 0, attempts: 0 };
   let latest: Record<string, unknown> = {};
+  let advisoryScope = { kind: "advisory" } as const;
   pi.on("session_start", () => {
+    advisoryScope = { kind: "advisory" };
     counts.requests = counts.combined = counts.attempts = 0;
     latest = {};
   });
@@ -97,7 +99,9 @@ export function installAdvisoryBatch(pi: Pick<ExtensionAPI, "events" | "on">) {
     latest = status;
     counts.requests++;
     if (combined) counts.combined++;
-    const options = { ...job.options, onFetchAttempt: () => {
+    const options: ClassifierOptions = { ...job.options, advisoryScope, onTrace: trace => {
+      Object.assign(status, { trace });
+    }, onFetchAttempt: () => {
       counts.attempts++;
       status.attempts++;
       job.options.onFetchAttempt?.();
@@ -117,6 +121,9 @@ export function installAdvisoryBatch(pi: Pick<ExtensionAPI, "events" | "on">) {
     return result;
   }
 
+  const unsubscribeStats = pi.events.on("dotfiles:classifier-timing", data => {
+    if (data && typeof data === "object") Object.assign(data, { classifier: latest });
+  });
   const unsubscribe = pi.events.on(CHANNEL, data => {
     const job = data as Job;
     if (job.result) return;
@@ -152,7 +159,11 @@ export function installAdvisoryBatch(pi: Pick<ExtensionAPI, "events" | "on">) {
     job.result = joint.then(value => partition(value, job));
   });
   pi.on("session_shutdown", event => {
-    if (event.reason === "reload") unsubscribe();
+    advisoryScope = { kind: "advisory" };
+    if (event.reason === "reload") {
+      unsubscribeStats();
+      unsubscribe();
+    }
   });
   return () => ({ ...counts, latest });
 }

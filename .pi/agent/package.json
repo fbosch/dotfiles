@@ -19,6 +19,7 @@
     "benchmark:advisory-pairs": "bun benchmarks/advisory-pairs.ts",
     "benchmark:classifier-agreement": "bun benchmarks/classifier-agreement.ts",
     "benchmark:classifier-startup": "bun benchmarks/classifier-startup.ts",
+    "benchmark:classifier-schedule": "bun benchmarks/classifier-schedule.ts",
     "benchmark:context-baseline": "bun benchmarks/context-baseline.ts",
     "benchmark:context-masking": "bun benchmarks/context-masking-replay.ts",
     "benchmark:context-masking-recall": "bun benchmarks/context-masking-recall-probe.ts",

@@ -125,6 +125,7 @@ async function trial(example: Case, arm: Arm) {
         if (message.customType === "agent-routing") routingAt ??= elapsed;
       }
       pi.events.emit("dotfiles:skill-selection-status", snapshot);
+      pi.events.emit("dotfiles:classifier-timing", snapshot);
       routingBus.emit("dotfiles:routing-status", snapshot);
       done = isMatching({
         selection: { state: P.union("completed", "failed", "skipped", "cancelled") },
@@ -159,7 +160,7 @@ async function trial(example: Case, arm: Arm) {
         elapsedMs: P.optional(P.number), delegationBenefit: P.optional(P.number) } },
     }, snapshot)) throw new Error("Missing lifecycle status");
     const { selection, routing: { latest } } = snapshot;
-    return { name: example.name, arm, attempts, skillsAt, routingAt, turns,
+    return { name: example.name, arm, attempts, skillsAt, routingAt, turns, classifier: snapshot.classifier,
       expected: example.relevant, delegate: example.delegate,
       skills: selection.recommended ?? [], skillState: selection.state, skillReason: selection.reason,
       skillMs: selection.elapsedMs, candidates: selection.candidateCount,
@@ -228,6 +229,14 @@ function summarize(rows: Trial[]) {
 if (import.meta.main) {
   const config = routingConfig(readJsonConfig(globalExtensionConfigPath("settings")));
   if (config?.mode !== "suggest" || !config.enabled) throw new Error("Requires suggest mode");
+  if (process.argv[2] === "--trace") {
+    const example = {
+      name: "retention-audit", relevant: [],
+      request: "Audit the context-masking and session-history extensions for inconsistent retention policies, missing cleanup paths, and potential privacy risks. Do not modify files",
+    };
+    for (let i = 0; i < 3; i++) console.log(JSON.stringify(await trial(example, "combined")));
+    process.exit(0);
+  }
   const offset = Number(process.argv[3] ?? 0);
   const count = Number(process.argv[4] ?? cases.length);
   if (process.argv[2] !== "--classifier" || !Number.isSafeInteger(offset) || offset < 0 ||

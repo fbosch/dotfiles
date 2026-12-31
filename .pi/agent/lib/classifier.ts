@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type {
   ClassifierAnswer,
@@ -14,6 +15,8 @@ import { isMatching, match, P } from "ts-pattern";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { getClassifierSanitizer, warmClassifierSanitizer } from "./classifier-sanitizer";
+import { AttemptTiming, InFlightClassifications } from "./classifier-schedule";
+import { type ClassifierTrace, startTrace } from "./classifier-timing";
 import { readJsonConfig } from "./extension-config";
 import { redactSecretValues } from "./secret-redaction";
 
@@ -74,6 +77,9 @@ export interface ClassifierOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   onFetchAttempt?: () => void;
+  onTrace?: (trace: ClassifierTrace) => void;
+  /** Only the advisory batch constructs all questions from fixed rules and catalog metadata. */
+  advisoryScope?: AdvisoryScope;
   settingsContext?: ClassifierSettingsContext;
 }
 
@@ -189,12 +195,14 @@ export async function prepareClassifier(context: ClassifierSettingsContext, agen
   await warmClassifierSanitizer();
 }
 const registryContexts = new WeakMap<ClassifierRegistry, ClassifierSettingsContext>();
-const registryGates = new WeakMap<ClassifierRegistry, ClassifierRegistry["classify"]>();
+type Dispatch = (model: ClassifierModel<ClassifierApi>, options: Parameters<ModelRegistry["classify"]>[2]) => Promise<ClassifierResult>;
+const prepareDispatch = Symbol.for("dotfiles:pi-classifier-prepare-dispatch");
 
 // Pi loads extensions separately. Put the scope opener on the gate, not in shared global state.
 const openTurn = Symbol.for("dotfiles:pi-classifier-redaction-turn");
 type TurnClassifier = ClassifierRegistry["classify"] & {
   [openTurn]?: (signal: AbortSignal) => () => void;
+  [prepareDispatch]?: (input: ClassifierRequestContext, signal: AbortSignal, scan: ScanOptions) => Promise<Dispatch>;
 };
 
 export function beginClassifierTurn(classify: TurnClassifier | undefined, signal: AbortSignal) {
@@ -210,22 +218,32 @@ export function installClassifierGate(
   const original = registry.classify;
   const turns = new WeakMap<AbortSignal, Map<string, string>>();
   // Gate the native boundary too: codemode can call classify without the shared requester.
-  const guarded: TurnClassifier = async (model, input, options) => {
+  function blocked(model: ClassifierModel<ClassifierApi>): ClassifierResult | undefined {
     const settings = loadClassifierSettings(registryContexts.get(registry), agentDirectory);
-    if (!settings?.enabled) {
-      return {
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        answers: {},
-        stopReason: "error",
-        errorMessage: settings ? "Classifier disabled by settings" : "Invalid classifier settings",
-        timestamp: Date.now(),
-      };
-    }
+    if (settings?.enabled) return;
+    return {
+      api: model.api, provider: model.provider, model: model.id, answers: {}, stopReason: "error",
+      errorMessage: settings ? "Classifier disabled by settings" : "Invalid classifier settings",
+      timestamp: Date.now(),
+    };
+  }
+  const dispatch: ClassifierRegistry["classify"] = async (model, input, options) => {
+    const denial = blocked(model);
+    if (denial) return denial;
+    return classifyWithInput(original.bind(registry), model, input, options);
+  };
+  const guarded: TurnClassifier = async (model, input, options) => {
+    const denial = blocked(model);
+    if (denial) return denial;
     const signal = options?.signal;
     const sanitized = await redactClassifierInput(input, signal, signal && turns.get(signal));
     return classifyWithInput(original.bind(registry), model, sanitized, options);
+  };
+  // Pi may load the requester and gate in separate module instances. Keep the
+  // sanitized snapshot private to this operation and recheck policy on every send.
+  guarded[prepareDispatch] = async (input, signal, scan) => {
+    const sanitized = await redactClassifierInput(input, signal, undefined, scan);
+    return (model, options) => dispatch(model, sanitized, options);
   };
   guarded[openTurn] = (signal) => {
     const cache = new Map<string, string>();
@@ -236,11 +254,11 @@ export function installClassifierGate(
     };
   };
   registry.classify = guarded;
-  registryGates.set(registry, guarded);
+
   return () => {
     if (registry.classify === guarded) registry.classify = original;
     registryContexts.delete(registry);
-    registryGates.delete(registry);
+
   };
 }
 
@@ -344,34 +362,70 @@ export function assertClassifierInput(value: unknown): asserts value is Classifi
     throw new Error("Classifier state and questions exceed 64 KB");
 }
 
+interface AdvisoryScope { readonly kind: "advisory" }
+interface ScanOptions {
+  scope: AdvisoryScope | undefined;
+  trace: ClassifierTrace | undefined;
+}
+
+// Scope tokens cross Pi's extension module boundaries; only the detector owner
+// can populate the cache. Neither original nor redacted strings persist here.
+const questionDigests = new WeakMap<AdvisoryScope, Set<string>>();
+const MAX_QUESTION_DIGESTS = 512;
+
 async function redactClassifierInput(
   input: ClassifierRequestContext,
   signal?: AbortSignal,
   seen = new Map<string, string>(),
+  scan?: ScanOptions,
 ): Promise<ClassifierRequestContext> {
   assertClassifierInput(input);
   const text = redactSecretValues({ state: input.state, questions: input.questions });
   const detector = await getClassifierSanitizer();
-  async function visit(value: unknown): Promise<unknown> {
+  let known: Set<string> | undefined;
+  if (scan?.scope) {
+    known = questionDigests.get(scan.scope) ?? new Set<string>();
+    questionDigests.set(scan.scope, known);
+  }
+  const metrics = scan?.trace;
+  const additions = new Set<string>();
+  let slice = performance.now();
+  async function visit(value: unknown, catalog = false): Promise<unknown> {
     signal?.throwIfAborted();
     if (typeof value === "string") {
       const prior = seen.get(value);
       if (prior !== undefined) return prior;
+      // Hash exact UTF-16 code units so lone surrogates cannot collide with U+FFFD.
+      const digest = catalog && known ? createHash("sha256").update(value, "utf16le").digest("hex") : undefined;
+      if (digest && known?.has(digest)) {
+        if (metrics) metrics.staticCacheHits++;
+        seen.set(value, value);
+        return value;
+      }
+      // Detector promises can resolve in a microtask chain that starves
+      // provider timers and UI input. Yield between distinct strings.
+      if (performance.now() - slice >= 8) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        signal?.throwIfAborted();
+        slice = performance.now();
+      }
+      if (metrics) metrics.stringsScanned++;
       const { text: safe } = await detector.sanitize(value);
       signal?.throwIfAborted();
+      if (digest && safe === value) additions.add(digest);
       seen.set(value, safe);
       return safe;
     }
     if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) {
       const items = [];
-      for (const item of value) items.push(await visit(item));
+      for (const item of value) items.push(await visit(item, catalog));
       return items.every((item, index) => item === value[index]) ? value : items;
     }
     // Question IDs and choice labels are protocol keys, not text to rewrite.
     const entries = Object.entries(value);
     const sanitized = [];
-    for (const [key, child] of entries) sanitized.push([key, await visit(child)] as const);
+    for (const [key, child] of entries) sanitized.push([key, await visit(child, catalog)] as const);
     return sanitized.every(([, child], i) => child === entries[i]?.[1])
       ? value
       : Object.fromEntries(sanitized);
@@ -379,12 +433,23 @@ async function redactClassifierInput(
   const output = {
     ...input,
     state: await visit(text.state),
-    questions: await visit(text.questions),
+    questions: await visit(text.questions, true),
   };
   signal?.throwIfAborted();
-  if (output.state === input.state && output.questions === input.questions) return input;
+  const unchanged = output.state === input.state && output.questions === input.questions;
   assertClassifierInput(output);
-  return output;
+  // Publish only after a complete, uncancelled pass. State always runs first
+  // with no cross-request reuse, even if it equals a previous question.
+  if (known) {
+    for (const digest of additions) {
+      if (known.size >= MAX_QUESTION_DIGESTS) {
+        const oldest = known.values().next().value;
+        if (oldest) known.delete(oldest);
+      }
+      known.add(digest);
+    }
+  }
+  return unchanged ? input : output;
 }
 async function classifyWithInput(
   classify: ClassifierRegistry["classify"],
@@ -570,12 +635,17 @@ async function withinDeadline<T>(
 }
 
 export function createClassifierRequester(now: () => number = Date.now, agentDirectory?: string) {
-  const cooldowns = new Map<ClassifierProviderId, { until: number; failure: ClassifierFailure }>();
+  const states = new WeakMap<ClassifierRegistry, {
+    cooldowns: Map<ClassifierProviderId, { until: number; failure: ClassifierFailure }>;
+    timing: AttemptTiming;
+    pending: InFlightClassifications;
+  }>();
   return async function requestClassifier(
     registry: ClassifierRegistry,
     input: ClassifierRequestContext,
     options: ClassifierOptions = {},
   ): Promise<ClassifierRequestResult> {
+    const entered = performance.now();
     let usage: Usage | undefined;
     const fail = (
       reason: ClassifierFailure["reason"],
@@ -593,10 +663,8 @@ export function createClassifierRequester(now: () => number = Date.now, agentDir
       ...(usage ? { usage } : {}),
     });
     if (options.signal?.aborted) return fail("caller-cancellation", "request");
-    const settings = loadClassifierSettings(
-      options.settingsContext ?? registryContexts.get(registry),
-      agentDirectory,
-    );
+    const context = options.settingsContext ?? registryContexts.get(registry);
+    const settings = loadClassifierSettings(context, agentDirectory);
     if (!settings) return fail("invalid-config", "config");
     if (!settings.enabled) return fail("disabled", "config");
     try {
@@ -612,168 +680,211 @@ export function createClassifierRequester(now: () => number = Date.now, agentDir
     if (!preferences) return fail("invalid-config", "config");
     const timeoutMs = options.timeoutMs ?? DEFAULT_CLASSIFIER_TIMEOUT_MS;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return fail("invalid-config", "config");
-    // The native gate must wrap images only after sanitizing the state used for transport validation.
-    const gated = registry.classify === registryGates.get(registry);
-    const classify = registry.classify.bind(registry);
-    if (!gated) {
-      try {
-        input = await redactClassifierInput(input, options.signal);
-      } catch {
-        return fail(options.signal?.aborted ? "caller-cancellation" : "invalid-input", "request");
-      }
+    let state = states.get(registry);
+    if (!state) {
+      state = { cooldowns: new Map(), timing: new AttemptTiming(), pending: new InFlightClassifications() };
+      states.set(registry, state);
     }
-    if (options.signal?.aborted) return fail("caller-cancellation", "request");
-    const overall = new AbortController();
-    const timer = setTimeout(() => overall.abort(), Math.max(1, Math.floor(timeoutMs)));
-    const onAbort = () => overall.abort();
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    let lastFailure: ClassifierFailure | undefined;
-    let usefulFailure: ClassifierFailure | undefined;
-    try {
-      const candidates = preferences.flatMap((preference) => {
-        const cooldown = cooldowns.get(preference.provider);
-        if (cooldown && now() < cooldown.until) {
-          lastFailure = { ...cooldown.failure, retryAfterMs: cooldown.until - now() };
-          usefulFailure ??= lastFailure;
-          return [];
-        }
-        cooldowns.delete(preference.provider);
-        // Existing saved settings used the unprefixed latest alias; the native catalog prefixes it.
-        const id =
-          preference.provider === OPENROUTER_PROVIDER_ID &&
-          preference.model === "typesafe/jev-latest"
-            ? "~typesafe/jev-latest"
-            : preference.model;
-        const model = registry.findOfType("classifier", preference.provider, id);
-        if (!model?.input.includes("text") || (requiresImages && !model.input.includes("image"))) {
-          lastFailure = fail("model-unavailable", "config", preference.provider);
-          return [];
-        }
-        return [{ preference, model }];
-      });
-      for (const [index, { preference, model }] of candidates.entries()) {
-        if (overall.signal.aborted)
-          return fail(
-            options.signal?.aborted ? "caller-cancellation" : "timeout",
-            "request",
-            preference.provider,
+    const { cooldowns, timing, pending } = state;
+    return pending.run(registry, context, input, preferences, timeoutMs, options, async (signal, attemptStarted) => {
+      const native: TurnClassifier = registry.classify;
+      const classify = native.bind(registry);
+
+      const trace = options.onTrace ? startTrace(timeoutMs, entered) : undefined;
+      const deadline = entered + timeoutMs;
+      const overall = new AbortController();
+      const timer = setTimeout(() => overall.abort(), Math.max(1, Math.floor(deadline - performance.now())));
+      const onAbort = () => overall.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      let lastFailure: ClassifierFailure | undefined;
+      let usefulFailure: ClassifierFailure | undefined;
+      try {
+
+        const candidates = preferences.flatMap((preference) => {
+          const cooldown = cooldowns.get(preference.provider);
+          if (cooldown && now() < cooldown.until) {
+            trace?.data.skipped.push({ ...preference, reason: "cooldown" });
+            lastFailure = { ...cooldown.failure, retryAfterMs: cooldown.until - now() };
+            usefulFailure ??= lastFailure;
+            return [];
+          }
+          cooldowns.delete(preference.provider);
+          // Existing saved settings used the unprefixed latest alias; the native catalog prefixes it.
+          const id =
+            preference.provider === OPENROUTER_PROVIDER_ID &&
+            preference.model === "typesafe/jev-latest"
+              ? "~typesafe/jev-latest"
+              : preference.model;
+          const model = registry.findOfType("classifier", preference.provider, id);
+          if (!model?.input.includes("text") || (requiresImages && !model.input.includes("image"))) {
+            trace?.data.skipped.push({ ...preference, reason: "unavailable" });
+            lastFailure = fail("model-unavailable", "config", preference.provider);
+            return [];
+          }
+          const key = JSON.stringify([model.provider, model.id, requiresImages]);
+          return [{ preference, model, key }];
+        });
+        const beforeScan = performance.now();
+        if (trace) trace.data.preparationMs = Math.round(beforeScan - entered);
+        if (!candidates.length) return usefulFailure ?? lastFailure ?? fail("model-unavailable", "config");
+        if (beforeScan >= deadline) return fail("timeout", "request");
+        // Sanitize once inside the overall deadline, before allocating model
+        // time. A slow detector is not a failed authentication attempt.
+        const dispatch = await withinDeadline<Dispatch>(async () => {
+          const prepare = native[prepareDispatch];
+          const scan = { scope: options.advisoryScope, trace: trace?.data };
+          if (prepare) return prepare(input, overall.signal, scan);
+          const sanitized = await redactClassifierInput(input, overall.signal, undefined, scan);
+          return (model, requestOptions) => classifyWithInput(classify, model, sanitized, requestOptions);
+        }, overall.signal);
+        if (trace) trace.data.sanitizeMs = Math.round(performance.now() - beforeScan);
+        if (!dispatch) return fail(signal.aborted ? "caller-cancellation" :
+          overall.signal.aborted ? "timeout" : "invalid-input", "request");
+        for (const [index, { preference, model, key }] of candidates.entries()) {
+          const started = performance.now();
+          const remaining = deadline - started;
+          if (overall.signal.aborted || remaining <= 0)
+            return fail(
+              signal.aborted ? "caller-cancellation" : "timeout",
+              "request",
+              preference.provider,
+            );
+          // A previous attempt may have rate-limited another candidate on the same provider.
+          const cooldown = cooldowns.get(preference.provider);
+          if (cooldown && now() < cooldown.until) {
+            trace?.data.skipped.push({ ...preference, reason: "cooldown" });
+            lastFailure = { ...cooldown.failure, retryAfterMs: cooldown.until - now() };
+            usefulFailure ??= lastFailure;
+            continue;
+          }
+          const attempt = new AbortController();
+          const onOverallAbort = () => attempt.abort();
+          overall.signal.addEventListener("abort", onOverallAbort, { once: true });
+          const eligible = candidates.slice(index)
+            .filter(candidate => (cooldowns.get(candidate.preference.provider)?.until ?? -Infinity) <= now())
+            .map(candidate => candidate.key);
+          const allowance = timing.allowance(remaining, eligible, index === 0);
+          const attemptTimer = allowance < remaining
+            ? setTimeout(() => attempt.abort(), allowance) : undefined;
+          const clock = trace?.begin(model.provider, model.id, started, allowance);
+          let attemptedFetch = false;
+          let httpStatus: number | undefined;
+          let retryAfterMs: number | undefined;
+          const transport = options.fetch ?? globalThis.fetch;
+          // Observe only bounded status metadata; keep credentials and response parsing in Pi.
+          const fetch = Object.assign(
+            async (url: RequestInfo | URL, init?: RequestInit) => {
+              // Synchronous work may delay timers. Never dispatch after the budget expires.
+              if (performance.now() >= deadline) overall.abort();
+              else if (performance.now() - started >= allowance) attempt.abort();
+              attempt.signal.throwIfAborted();
+              attemptStarted();
+              attemptedFetch = true;
+              clock?.dispatch();
+              const response = await transport(url, init);
+              clock?.mark("response");
+              httpStatus = response.status;
+              retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now());
+              return response;
+            },
+            { preconnect: globalThis.fetch.preconnect },
           );
-        // A previous attempt may have rate-limited another candidate on the same provider.
-        const cooldown = cooldowns.get(preference.provider);
-        if (cooldown && now() < cooldown.until) {
-          lastFailure = { ...cooldown.failure, retryAfterMs: cooldown.until - now() };
-          usefulFailure ??= lastFailure;
-          continue;
-        }
-        const attempt = new AbortController();
-        const onOverallAbort = () => attempt.abort();
-        overall.signal.addEventListener("abort", onOverallAbort, { once: true });
-        const attemptTimer =
-          index === 0 && candidates.length > 1
-            ? setTimeout(() => attempt.abort(), Math.max(1, Math.floor(timeoutMs / 2)))
-            : undefined;
-        let attemptedFetch = false;
-        let httpStatus: number | undefined;
-        let retryAfterMs: number | undefined;
-        const transport = options.fetch ?? globalThis.fetch;
-        // Observe only bounded status metadata; keep credentials and response parsing in Pi.
-        const fetch = Object.assign(
-          async (url: RequestInfo | URL, init?: RequestInit) => {
-            attempt.signal.throwIfAborted();
-            options.onFetchAttempt?.();
-            attemptedFetch = true;
-            const response = await transport(url, init);
-            httpStatus = response.status;
-            retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now());
-            return response;
-          },
-          { preconnect: globalThis.fetch.preconnect },
-        );
-        let result: ClassifierResult | undefined;
-        try {
-          // Our shared cooldown and fallback policy owns retries; avoid retrying the same primary first.
-          const requestOptions = { signal: attempt.signal, maxRetries: 0, fetch };
-          result = await withinDeadline(
-            () =>
-              gated
-                ? classify(model, input, requestOptions)
-                : classifyWithInput(classify, model, input, requestOptions),
-            attempt.signal,
-          );
-        } finally {
-          if (attemptTimer !== undefined) clearTimeout(attemptTimer);
-          overall.signal.removeEventListener("abort", onOverallAbort);
-        }
-        usage = addClassifierUsage(usage, result?.usage);
-        if (attempt.signal.aborted)
-          lastFailure = fail(
-            options.signal?.aborted ? "caller-cancellation" : "timeout",
-            httpStatus === undefined ? (attemptedFetch ? "request" : "auth") : "body",
-            preference.provider,
-            httpStatus,
-            retryAfterMs,
-          );
-        else if (httpStatus !== undefined && httpStatus >= 400)
-          lastFailure = fail(
-            "http-status",
-            "request",
-            preference.provider,
-            httpStatus,
-            retryAfterMs,
-          );
-        else if (result?.stopReason !== "stop")
-          lastFailure = fail(
-            attemptedFetch ? "request-failure" : "auth-failure",
-            attemptedFetch ? "request" : "auth",
-            preference.provider,
-          );
-        else {
+          let result: ClassifierResult | undefined;
           try {
-            return {
-              ok: true,
-              value: { answers: normalizeClassifierAnswers(result, input) },
-              ...(usage ? { usage } : {}),
-            };
+            // Our shared cooldown and fallback policy owns retries; avoid retrying the same primary first.
+            const requestOptions = { signal: attempt.signal, maxRetries: 0, fetch };
+            result = await withinDeadline(
+              () => dispatch(model, requestOptions),
+              attempt.signal,
+            );
+          } finally {
+
+            if (attemptTimer !== undefined) clearTimeout(attemptTimer);
+            overall.signal.removeEventListener("abort", onOverallAbort);
+          }
+          usage = addClassifierUsage(usage, result?.usage);
+          if (attempt.signal.aborted || performance.now() >= deadline)
+            lastFailure = fail(
+              signal.aborted ? "caller-cancellation" : "timeout",
+              httpStatus === undefined ? "request" : "body",
+              preference.provider,
+              httpStatus,
+              retryAfterMs,
+            );
+          else if (httpStatus !== undefined && httpStatus >= 400)
+            lastFailure = fail(
+              "http-status",
+              "request",
+              preference.provider,
+              httpStatus,
+              retryAfterMs,
+            );
+          else if (result?.stopReason !== "stop")
+            lastFailure = fail(
+              attemptedFetch ? "request-failure" : "auth-failure",
+              attemptedFetch ? "request" : "auth",
+              preference.provider,
+            );
+          else {
+            try {
+              const answers = normalizeClassifierAnswers(result, input);
+              timing.observe(key, performance.now() - started);
+              clock?.finish("ok", httpStatus);
+              return {
+                ok: true,
+                value: { answers },
+                ...(usage ? { usage } : {}),
+              };
+            } catch {
+              lastFailure = fail("invalid-response", "body", preference.provider);
+            }
+          }
+          clock?.finish(lastFailure.reason, httpStatus);
+          if (
+            lastFailure.httpStatus === 429 &&
+            lastFailure.retryAfterMs &&
+            lastFailure.retryAfterMs > 0
+          )
+            cooldowns.set(preference.provider, {
+              until: Math.min(Number.MAX_SAFE_INTEGER, now() + lastFailure.retryAfterMs),
+              failure: {
+                ok: false,
+                stage: lastFailure.stage,
+                reason: lastFailure.reason,
+                provider: preference.provider,
+                httpStatus: 429,
+                retryAfterMs: lastFailure.retryAfterMs,
+              },
+            });
+          if (overall.signal.aborted || signal.aborted) return lastFailure;
+          if (lastFailure.stage !== "auth") usefulFailure ??= lastFailure;
+        }
+        const failure = lastFailure?.stage === "auth" ? (usefulFailure ?? lastFailure) : lastFailure;
+        return failure
+          ? { ...failure, ...(usage ? { usage } : {}) }
+          : fail("model-unavailable", "config");
+      } catch {
+        return fail(
+          signal.aborted
+            ? "caller-cancellation"
+            : overall.signal.aborted
+              ? "timeout"
+              : "request-failure",
+          "request",
+        );
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        if (trace) {
+          trace.finish();
+          try {
+            options.onTrace?.(trace.data);
           } catch {
-            lastFailure = fail("invalid-response", "body", preference.provider);
+            // Diagnostics must not change the result of a billed classification.
           }
         }
-        if (
-          lastFailure.httpStatus === 429 &&
-          lastFailure.retryAfterMs &&
-          lastFailure.retryAfterMs > 0
-        )
-          cooldowns.set(preference.provider, {
-            until: Math.min(Number.MAX_SAFE_INTEGER, now() + lastFailure.retryAfterMs),
-            failure: {
-              ok: false,
-              stage: lastFailure.stage,
-              reason: lastFailure.reason,
-              provider: preference.provider,
-              httpStatus: 429,
-              retryAfterMs: lastFailure.retryAfterMs,
-            },
-          });
-        if (overall.signal.aborted || options.signal?.aborted) return lastFailure;
-        if (lastFailure.stage !== "auth") usefulFailure ??= lastFailure;
       }
-      const failure = lastFailure?.stage === "auth" ? (usefulFailure ?? lastFailure) : lastFailure;
-      return failure
-        ? { ...failure, ...(usage ? { usage } : {}) }
-        : fail("model-unavailable", "config");
-    } catch {
-      return fail(
-        options.signal?.aborted
-          ? "caller-cancellation"
-          : overall.signal.aborted
-            ? "timeout"
-            : "request-failure",
-        "request",
-      );
-    } finally {
-      clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
-    }
+    });
   };
 }
 

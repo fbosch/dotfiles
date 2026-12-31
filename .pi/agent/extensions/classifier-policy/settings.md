@@ -40,6 +40,16 @@ Text and image requests start with Jev 1.16 on OpenRouter. Both try Jev 1.14 and
 
 Each list accepts up to eight registered classifier models in fallback order. The requester checks the current registry's input capabilities before calling a model. Image requests never fall back to text-only models or omit an image to obtain an answer. Missing models or credentials produce an unavailable-classifier error. Provider cooldowns apply across both routes.
 
+Requests run sequentially within one deadline (2,400 ms by default), including redaction. With multiple eligible models, the preferred model gets half the remaining time. Each fallback uses a moving average of successful response times for that model and input type, starting at 700 ms. It reserves at least a third of the remaining time for later candidates. The last eligible model gets the rest. A slow chain may still run out of time.
+
+Identical concurrent inputs share one operation within the same requester, registry, context, transport, route and timeout. A late subscriber inherits the original deadline. Cancelling one caller leaves the others running. Pi reports usage once and discards results on completion. Timing estimates and provider cooldowns stay in memory, scoped to the requester and registry.
+
+Run `/advisory-status` and inspect `classifier.latest.trace` for the latest batched request. `preparationMs` includes settings, validation and model lookup. `sanitizeMs` covers the shared redaction pass. Each attempt reports the model, start offset, allowance, elapsed time, last phase, dispatch status, HTTP status when available, and outcome. `providerSetupMs` includes authentication and adapter work before fetch. `networkMs` measures fetch through response headers. `responseMs` includes body processing and answer validation.
+
+For skill and routing advisories, `stringsScanned` counts calls to the local detector and `staticCacheHits` counts repeated question strings it could skip. The session keeps up to 512 fingerprints of unchanged instructions, criteria and catalog metadata. It retains no text in this cache. Changed or redacted values require another scan. Prompt and activity data are checked on each request. Starting a session or reloading clears the cache.
+
+`eventLoopDelayMs` estimates the largest scheduling delay observed during the request using a 10 ms timer. It overlaps the other measurements. A zero value does not rule out a stall. `overrunMs` measures completion past the request budget. A timeout before fetch does not establish an authentication failure.
+
 For a judgment about an image attached to the latest user message, set `includeAttachedImages: true` on `typesafe_question`. Attachments are not included automatically in unrelated text-only judgments. Earlier turns' images are not reused when the latest user message has no images.
 
 Programmatic callers can instead pass `images` alongside `state` and `questions`:

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
-import { createClassifierRequester } from "../classifier";
+import { createClassifierRequester, prepareClassifier } from "../classifier";
 import { createNativeClassifierRegistry } from "./native-classifier-registry";
 
 test("retains observed 429 cooldown headers when the native error body never finishes", async () => {
@@ -39,6 +39,8 @@ test("retains observed 429 cooldown headers when the native error body never fin
         },
       );
     };
+    // Exercise a stalled response body, not the cold detector import.
+    await prepareClassifier({ cwd: directory, isProjectTrusted: () => false }, directory);
     const first = await request(registry, input, { fetch, timeoutMs: 30 });
     const second = await request(registry, input, { fetch, timeoutMs: 30 });
     for (const result of [first, second])

@@ -28,7 +28,7 @@ Run `/reload` to load extension changes. `/classifier-status` reports the latest
 
 ## Shared classifier gateway routing
 
-Configure provider preferences in global `~/.pi/agent/settings.json`. The requester tries compatible models in order within one deadline. When several qualify, the first gets up to half the budget. A later model can use the remaining time. An HTTP 429 with a positive `Retry-After` pauses all models on that provider for this requester.
+Configure provider preferences in global `~/.pi/agent/settings.json`. Compatible models share one deadline. The preferred model gets half the remaining time when alternatives exist. Pi adjusts later time limits using observed response times. A provider returning HTTP 429 with a positive `Retry-After` is skipped during its cooldown. See [classifier routing](../classifier-policy/settings.md#input-aware-routing).
 
 ```json
 {

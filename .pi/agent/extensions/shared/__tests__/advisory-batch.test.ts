@@ -32,6 +32,11 @@ function fixture() {
     calls.push(input);
     deadlines.push(options?.timeoutMs);
     options?.onFetchAttempt?.();
+    options?.onTrace?.({
+      budgetMs: options.timeoutMs ?? 0, preparationMs: 1, sanitizeMs: 2,
+      stringsScanned: 3, staticCacheHits: 4,
+      eventLoopDelayMs: 3, overrunMs: 4, attempts: [], skipped: [],
+    });
     return { ok: false, stage: "request", reason: "timeout" };
   };
   const key = userStartEvent(prompt).systemPromptOptions;
@@ -51,7 +56,10 @@ test("skill-first and routing-first use the shorter deadline and propagate one f
     const results = await Promise.all(jobs.map(run => run()));
     for (const result of results) expect(result).toMatchObject({ ok: false, reason: "timeout" });
     expect(f.deadlines).toEqual([1500]);
-    expect(f.stats()).toMatchObject({ requests: 1, attempts: 1, combined: 1 });
+    expect(f.stats()).toMatchObject({
+      requests: 1, attempts: 1, combined: 1,
+      latest: { outcome: "timeout", trace: { budgetMs: 1500, eventLoopDelayMs: 3, overrunMs: 4 } },
+    });
     expect(JSON.stringify(f.calls)).not.toContain("/home/private");
   }
 });

@@ -1,4 +1,6 @@
+import { equal } from "node:assert/strict";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { ClassifierTrace } from "../lib/classifier-timing";
 import { routingRequest } from "../extensions/agent-routing/policy";
 import { loadAgentMentions } from "../extensions/mentions/agent-mentions";
 import { combinedInput } from "../extensions/shared/advisory-batch";
@@ -42,20 +44,43 @@ async function measure() {
       await detector.sanitize(prompt);
       return { initMs, firstScanMs, secondScanMs: elapsed(repeat) };
     };
-    const run = async () => {
+    const advisoryScope = { kind: "advisory" } as const;
+    const run = async (cached = false, sample = 0) => {
       // A fresh requester isolates each sample from the simulated provider cooldown.
       const request = createClassifierRequester();
       const start = performance.now();
       let fetchAt = 0;
-      const result = await request(registry, input, {
-        fetch: async () => {
+      const traces: ClassifierTrace[] = [];
+      let packet: string | undefined;
+      const result = await request(registry, {
+        ...input, state: { ...input.state, request: `${prompt} Sample ${sample}.` },
+      }, {
+        ...(cached ? { advisoryScope } : {}),
+        onTrace: trace => traces.push(trace),
+        fetch: async (_, init) => {
+          packet = String(init?.body);
           fetchAt = performance.now();
           return new Response(null, { status: 429, headers: { "Retry-After": "1" } });
         },
       });
       if (result.ok || result.httpStatus !== 429 || !fetchAt) throw new Error("Missing mock transport");
-      return { gateMs: Math.round(dispatch - start), providerMs: Math.round(fetchAt - dispatch) };
+      const trace = traces[0];
+      if (!trace || !packet) throw new Error("Missing trace or transport payload");
+      const { sanitizeMs, stringsScanned, staticCacheHits, eventLoopDelayMs } = trace;
+      return { packet, result: { gateMs: Math.round(dispatch - start), providerMs: Math.round(fetchAt - dispatch),
+        sanitizeMs, stringsScanned, staticCacheHits, eventLoopDelayMs } };
     };
+    if (mode === "--cache") {
+      const first = await run(true);
+      const pairs = [];
+      for (let i = 1; i <= 10; i++) {
+        const a = await run(i % 2 === 0, i);
+        const b = await run(i % 2 !== 0, i);
+        equal(a.packet, b.packet, "Sanitized classifier payload changed");
+        pairs.push(i % 2 ? { uncached: a.result, cached: b.result } : { uncached: b.result, cached: a.result });
+      }
+      return { first: first.result, pairs };
+    }
     if (!["--cold", "--stages", "--prepared"].includes(mode)) throw new Error("Unknown startup mode");
     const stages = mode === "--stages" ? await stage() : undefined;
     const warmup = performance.now();
@@ -63,7 +88,7 @@ async function measure() {
     const preparationMs = elapsed(warmup);
     const first = await run();
     const repeat = await run();
-    return { registryMs, catalogMs, stages, preparationMs, first, repeat };
+    return { registryMs, catalogMs, stages, preparationMs, first: first.result, repeat: repeat.result };
   } finally {
     restore();
   }
