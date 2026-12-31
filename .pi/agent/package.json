@@ -25,6 +25,7 @@
     "benchmark:context-recall": "bun benchmarks/context-recall-offline.ts",
     "benchmark:context-recall-index": "bun benchmarks/context-recall-index.ts",
     "benchmark:context-recall-sqlite": "bun benchmarks/context-recall-sqlite.ts",
+    "benchmark:context-recall-insert": "bun benchmarks/context-recall-insert.ts",
     "check": "bun run lint && bun run test && bun run typecheck && bun run audit"
   },
   "devDependencies": {

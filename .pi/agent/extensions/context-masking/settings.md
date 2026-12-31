@@ -151,7 +151,9 @@ With both `enabled` and `prefetchRecall` on, the extension searches saved output
 
 Lookup validates each eligible file on the active branch. It checks the cache root, session directory and file name, and rejects symlinks. The first pass collects corpus-wide BM25 statistics. The second ranks matching passages and samples recent results for explicit recall. Both passes read up to eight files concurrently and score them in branch order. The reported byte count includes verification reads after classification.
 
-With masking enabled, Pi builds a private SQLite FTS5 index at `cache/context-masking/<session-id>/recall-v1.sqlite` under the agent directory. It adds committed text archives in the background. The database stores passage positions, counts and fingerprints of tokens and source prefixes. It contains no raw excerpts or tool arguments. Fingerprints are not encryption. The database expires with the session archive directory.
+With masking enabled, Pi builds a private SQLite FTS5 index at `cache/context-masking/<session-id>/recall-v1.sqlite` under the agent directory. The database stores passage positions, counts and fingerprints of tokens and source prefixes. It contains no raw excerpts or tool arguments. Fingerprints are not encryption. The database expires with the session archive directory.
+
+Pi starts one worker on the first new archive in a session branch. The worker splits verified text into passages, tokenizes it and hashes search terms. The parent keeps file validation and SQLite writes. It checks for duplicate content before starting work and commits one archive at a time. If preparation fails, recall can still search the original files in memory.
 
 SQLite can rule out a lexical match without reading an unchanged file again. Pi records the source fingerprint only when file metadata is stable across a verified read. A session directory watcher invalidates changed entries. Before skipping a read, Pi also checks the catalog record, device, inode, size, modification time and change time. The metadata cache lives only in memory. If watching or metadata checks fail, Pi reads the file normally.
 

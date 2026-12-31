@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { fingerprint, termKey } from "./passage-keys";
 import { closeSync, constants, lstatSync, openSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -6,14 +6,9 @@ import { loadSqlite } from "../session-history/sqlite";
 import { ArchiveValidation } from "./archive-validation";
 import type { MaskedItem } from "./evidence-archive";
 import { readInOrder } from "./recall-index";
-import { lexicalTokens } from "./recall-lexical";
-import { recallSegments } from "./recall-segments";
+import { PassagePreparer } from "./passage-preparer";
 
 export const PASSAGE_FILE = "recall-v1.sqlite";
-const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
-// FTS must not reinterpret punctuation, diacritics or query operators. Only
-// token fingerprints reach disk, not snippets, source paths or tool arguments.
-const termKey = (term: string) => fingerprint(term).slice(0, 32);
 const sourceKey = (item: MaskedItem, text: string) =>
   fingerprint((item.toolName === "compaction:calls" ? "calls:" : "text:") + text);
 
@@ -42,6 +37,7 @@ function privateFile(root: string, sessionId: string) {
 }
 
 export class PassageStore {
+  private readonly preparer = new PassagePreparer();
   private constructor(private readonly db: DatabaseSync, private readonly validation: ArchiveValidation) {}
 
   static async open(root: string, sessionId: string) {
@@ -72,6 +68,7 @@ export class PassageStore {
   }
 
   close() {
+    this.preparer.close();
     this.validation.close();
     this.db.close();
   }
@@ -81,27 +78,23 @@ export class PassageStore {
     const insert = this.db.prepare("INSERT INTO passages(rowid, terms) VALUES (?, ?)");
     const position = this.db.prepare("INSERT INTO positions(source, line) VALUES (?, ?)");
     const add = this.db.prepare("INSERT INTO sources(digest, segments, length) VALUES (?, ?, ?)");
-    const setLength = this.db.prepare("UPDATE sources SET length = ? WHERE id = ?");
     let added = 0;
     const load = (item: MaskedItem) =>
       this.validation.read(root, item, sourceKey).catch(() => undefined);
     for await (const { item, read } of readInOrder(items, load, 8, signal)) {
       const id = sourceKey(item, read.text);
       if (known.get(id)) continue;
-      const segments = recallSegments(read.text, item.toolName === "compaction:calls");
-      // Pathological newline-only output should stay on the bounded memory path.
-      if (segments.length > 4096) continue;
-      let length = 0;
+      const prepared = await this.preparer.prepare(read.text, item.toolName === "compaction:calls", signal);
+      signal?.throwIfAborted();
+      // Another session may have inserted this digest while the worker was busy.
+      if (!prepared || known.get(id)) continue;
       this.db.exec("BEGIN IMMEDIATE");
       try {
-        const source = add.run(id, segments.length, 0).lastInsertRowid;
-        for (const segment of segments) {
-          const tokens = lexicalTokens(segment.text);
-          length += tokens.length;
-          const row = position.run(source, segment.line).lastInsertRowid;
-          insert.run(row, [...new Set(tokens)].map(termKey).join(" "));
+        const source = add.run(id, prepared.passages.length, prepared.length).lastInsertRowid;
+        for (const passage of prepared.passages) {
+          const row = position.run(source, passage.line).lastInsertRowid;
+          insert.run(row, passage.terms);
         }
-        setLength.run(length, source);
         this.db.exec("COMMIT");
         added++;
       } catch (error) {

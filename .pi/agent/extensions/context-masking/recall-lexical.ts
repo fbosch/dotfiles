@@ -1,4 +1,6 @@
-import { identifierLexemes, STOP_WORDS } from "../../lib/lexical";
+import { identifierLexemes, lexicalTokens, stem, STOP_WORDS } from "../../lib/lexical";
+
+export { lexicalTokens } from "../../lib/lexical";
 
 export interface LexicalQuery {
   /** Stemmed identifier parts and words; coverage and match counts use these. */
@@ -6,32 +8,6 @@ export interface LexicalQuery {
   /** Whole multi-part identifiers, scored as a bonus so exact matches outrank split ones. */
   compounds: string[];
 }
-
-// shortcut: suffix stripping for plain ASCII words only, not a full stemmer. Both queries and
-// archives pass through it, so mismatched stems stay consistent; upgrade if the recall
-// evaluation shows inflection misses that these rules cannot cover.
-function stem(word: string): string {
-  if (word.length < 5 || !/^[a-z]+$/u.test(word)) return word;
-  let base = word;
-  if (base.endsWith("ies")) base = `${base.slice(0, -3)}y`;
-  else if (base.endsWith("sses")) base = base.slice(0, -2);
-  else if (base.endsWith("ing") && base.length >= 6) base = base.slice(0, -3);
-  else if (base.endsWith("ed") && base.length >= 5) base = base.slice(0, -2);
-  else if (base.endsWith("s") && !/(?:ss|us|is)$/u.test(base)) base = base.slice(0, -1);
-  if (base.length > 3 && base.endsWith("e")) base = base.slice(0, -1);
-  if (/([b-df-hj-np-tv-z])\1$/u.test(base) && !/(?:ll|ss|zz)$/u.test(base))
-    base = base.slice(0, -1);
-  return base;
-}
-
-/** Token bag for an archive passage: stemmed parts plus whole multi-part identifiers. */
-export function lexicalTokens(text: string): string[] {
-  return identifierLexemes(text).flatMap(({ parts, compound }) => [
-    ...parts.map(stem),
-    ...(compound === undefined ? [] : [compound]),
-  ]);
-}
-
 export function lexicalQuery(text: string): LexicalQuery {
   const terms = new Set<string>();
   const compounds = new Set<string>();

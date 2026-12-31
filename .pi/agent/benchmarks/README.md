@@ -135,6 +135,14 @@ bun run --cwd .pi/agent benchmark:toon
 The benchmark uses 100 warmups and 1,000 measured runs by default. Override them with `PI_TOON_BENCHMARK_WARMUPS` and `PI_TOON_BENCHMARK_RUNS`.
 The tokenizer reference is enabled by setting `PI_TOON_TOKEN_COUNTER_MODULE` to a module exporting `countTokens(text)`.
 
+## SQLite insertion benchmark
+
+Run `bun run --cwd .pi/agent benchmark:context-recall-insert` with an optional final argument of `0`, `1` or `2` to rotate the order of the transaction sizes. Run the three variants separately to avoid contention. Each run uses temporary synthetic archives and no network calls.
+
+Single and bulk timings cover `PassageStore.update()`, including file validation, worker preparation and SQLite writes. They exclude fixture creation and opening the database. Each fresh store starts its worker on the first new archive. The startup sample compares the first two 1 KiB inserts and reports the change in process RSS in bytes, not a worker-only allocation measurement. Single inserts start at the reported database size and add 20 archives, each followed by a duplicate check. Bulk runs report the maximum scheduling delay observed with a 2 ms timer.
+
+Concurrent runs repeatedly search the same 100 visible archives while the same connection indexes additional files. Check the sample count before interpreting percentiles. The SQL replay uses precomputed passages and the production schema to isolate writes in groups of 1, 8 or 32 archives. Its SQL times exclude preparation and event-loop yields. A partial final group counts as one transaction. These measurements use Bun, not a live Pi TUI.
+
 ## SQLite passage recall
 
 Run `bun run --cwd .pi/agent benchmark:context-recall-sqlite` to compare the session index with a temporary SQLite FTS5 index on synthetic text archives. The benchmark never indexes your session files. It closes the database after building it and reopens it with an empty in-memory cache. This measures a database reopen in the same process, not a cold OS file cache.
