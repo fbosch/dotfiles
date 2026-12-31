@@ -34,8 +34,9 @@ local function command(action, marker)
 end
 
 local recorder = {}
+local phases
 
-function recorder.armed()
+local function mode()
 	local base = os.getenv("XDG_STATE_HOME")
 	if not base or base == "" then
 		base = os.getenv("HOME") .. "/.local/state"
@@ -44,8 +45,55 @@ function recorder.armed()
 	if not file then
 		return false
 	end
+	local value = file:read("*l") or "eager"
 	file:close()
-	return true
+	return value
+end
+
+function recorder.armed()
+	return not not mode()
+end
+
+function recorder.desktop()
+	return mode() == "desktop"
+end
+
+-- Keep startup instrumentation synchronous in memory, then export once on start.
+-- /proc/uptime has 10 ms resolution; os.clock measures process CPU, not wall time.
+local function measure(name, callback, ...)
+	local before = tonumber(timestamp())
+	local cpu = os.clock()
+	local result = callback(...)
+	local elapsed = os.clock() - cpu
+	local wall = tonumber(timestamp()) - before
+	table.insert(phases, quote(name .. "=" .. string.format("%.3f", elapsed * 1000):gsub(",", ".")))
+	table.insert(phases, quote("wall." .. name .. "=" .. string.format("%.0f", wall * 1000)))
+	return result
+end
+
+function recorder.start_config()
+	if not recorder.desktop() then
+		return
+	end
+	phases = { quote("begin=" .. timestamp()) }
+	return measure
+end
+
+function recorder.load_plugin(name)
+	if phases then
+		return measure(name, require, name)
+	end
+	return require(name)
+end
+
+function recorder.finish_config()
+	if phases then
+		table.insert(phases, quote("end=" .. timestamp()))
+	end
+end
+
+function recorder.mark_wallpaper()
+	return command("mark", "wallpaper-mapped")
 end
 
 function recorder.wrap_ags_command(command_value)
@@ -54,9 +102,14 @@ function recorder.wrap_ags_command(command_value)
 end
 
 function recorder.begin()
-	return command("begin")
+	return command("begin") .. (phases and " " .. table.concat(phases, " ") or "")
 end
 
+function recorder.mark_waybar_request()
+	if recorder.desktop() then
+		os.execute(command("mark", "waybar-request") .. " >/dev/null 2>&1 &")
+	end
+end
 function recorder.mark_waybar_layer_mapped()
 	return command("mark", "waybar-layer-mapped")
 end

@@ -5,7 +5,9 @@ umask 077
 
 state_root="${HYPR_STARTUP_BENCHMARK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hypr-startup-benchmark}"
 readonly state_root
-readonly markers=(waybar-layer-mapped ags-component-host-main-complete)
+readonly markers=(waybar-request waybar-layer-mapped ags-component-host-main-complete workspace-routed wallpaper-mapped startup-actions-done ags-init-failed routing-failed)
+desktop_helper="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/desktop-timing.py"
+readonly desktop_helper
 readonly target_runs=3
 readonly capture_timeout_seconds=120
 
@@ -58,7 +60,7 @@ campaign_mode() {
   campaign="$(campaign_dir)" || return 1
   mode="$(sed -n 's/^mode=//p' "$campaign/metadata" 2>/dev/null | head -n 1)"
   case "$mode" in
-    eager|lazy-waybar) printf '%s' "$mode" ;;
+    eager|lazy-waybar|desktop) printf '%s' "$mode" ;;
     *) printf '%s' "$default_mode" ;;
   esac
 }
@@ -139,6 +141,15 @@ run_is_valid_complete() {
   ags="$(read_file "$run_dir/ags-component-host-main-complete" 2>/dev/null || true)"
   [[ -n "$start" && -n "$ags" ]] || return 1
   mode="$(campaign_mode)" || return 1
+  if [[ "$mode" == desktop ]]; then
+    local routed
+    routed="$(read_file "$run_dir/workspace-routed" 2>/dev/null || true)"
+    valid_stamp "$routed" || return 1
+    [[ ! -e "$run_dir/ags-init-failed" && ! -e "$run_dir/routing-failed" ]] || return 1
+    awk -v start="$start" -v routed="$routed" -v ags="$ags" -v timeout="$capture_timeout_seconds" \
+      'BEGIN { exit !(start <= routed && start <= ags && routed - start <= timeout && ags - start <= timeout) }'
+    return
+  fi
   if [[ "$mode" == "lazy-waybar" ]]; then
     [[ "$(read_file "$run_dir/waybar-at-ags-ready" 2>/dev/null || true)" == "absent" ]] || return 1
     awk -v start="$start" -v ags="$ags" -v timeout="$capture_timeout_seconds" \
@@ -166,7 +177,7 @@ arm() {
   [[ ! -e "$state_root/armed" ]] || fail "already armed; disarm before arming a new three-login capture"
   local mode="${1:-$default_mode}" current_session="${HYPRLAND_INSTANCE_SIGNATURE:-}"
   case "$mode" in
-    eager|lazy-waybar) ;;
+    eager|lazy-waybar|desktop) ;;
     *) fail "unknown capture mode: $mode" ;;
   esac
   is_session "$current_session" || fail "arm must run inside a Hyprland session"
@@ -180,13 +191,24 @@ arm() {
     printf 'clock=/proc/uptime (boot-relative, approximately 10 ms resolution)\n'
   } >"$state_root/campaigns/$campaign/metadata"
   printf '%s\n' "$current_session" >"$state_root/campaigns/$campaign/excluded-session"
-  : >"$state_root/armed"
+  printf '%s\n' "$mode" >"$state_root/armed"
   printf 'armed: next three compositor sessions will be recorded (%s)\n' "$mode"
 }
 
 disarm() {
   rm -f "$state_root/armed"
   printf 'disarmed: no further milestones will be recorded\n'
+}
+
+# Batch small phase measurements with their parent marker, not one process per phase.
+record_details() {
+  local run="$1" group="$2" item
+  shift 2
+  for item in "$@"; do
+    if [[ "$item" =~ ^[a-zA-Z0-9._-]{1,80}=[0-9]{1,15}([.][0-9]{1,9})?$ ]]; then
+      write_once "$run/$group-${item%%=*}" "${item#*=}"
+    fi
+  done
 }
 
 begin() {
@@ -201,7 +223,15 @@ begin() {
     : >"$run_dir/boot-mismatch"
     return 0
   fi
+  [[ ! -e "$run_dir/compositor-start" ]] || return 0
   write_once "$run_dir/compositor-start" "$stamp"
+  if [[ "$(campaign_mode)" == desktop ]]; then
+    record_details "$run_dir" config "${@:3}"
+    # Don't hold the campaign lock or compositor pipes while waiting on optional milestones.
+    if [[ -z "${HYPR_STARTUP_BENCHMARK_STATE_DIR:-}" ]]; then
+      (exec {campaign_lock_fd}>&-; sleep 12; python3 "$desktop_helper" collect "$run_dir") </dev/null >/dev/null 2>&1 &
+    fi
+  fi
   finish_if_complete
 }
 
@@ -210,7 +240,11 @@ mark() {
   is_session "$session" || return 0
   is_marker "$marker" || return 0
   valid_stamp "$stamp" || return 0
-  [[ -e "$state_root/armed" ]] || return 0
+  if [[ ! -e "$state_root/armed" ]]; then
+    # The third run may finish before optional, non-blocking startup actions.
+    [[ "$marker" == startup-actions-done || "$marker" == wallpaper-mapped || "$marker" == waybar-layer-mapped || "$marker" == waybar-request ]] || return 0
+    [[ "$(campaign_mode)" == desktop ]] && resolve_run "$session" false || return 0
+  fi
   lock_campaign
   resolve_run "$session" true || return 0
   local run_dir="$REPLY" start waybar_state
@@ -227,10 +261,18 @@ mark() {
   start="$(read_file "$run_dir/compositor-start" 2>/dev/null || true)"
   if [[ -n "$start" ]] && ! awk -v start="$start" -v now="$stamp" -v timeout="$capture_timeout_seconds" \
     'BEGIN { exit !(now - start <= timeout) }'; then
+    if [[ "$(campaign_mode)" == desktop ]]; then
+      return 0
+    fi
     : >"$run_dir/timed-out"
     return 0
   fi
   write_once "$run_dir/$marker" "$stamp"
+  if [[ "$marker" == workspace-routed || "$marker" == routing-failed ]]; then
+    record_details "$run_dir" routing "${@:4}"
+  elif [[ "$marker" == ags-component-host-main-complete || "$marker" == ags-init-failed ]]; then
+    record_details "$run_dir" ags "${@:4}"
+  fi
   finish_if_complete
 }
 
@@ -247,7 +289,12 @@ status() {
   printf 'mode: %s\n' "$mode"
   for run in "$campaign"/run-*; do
     [[ -d "$run" ]] || continue
-    if [[ "$mode" == "lazy-waybar" ]]; then
+    if [[ "$mode" == desktop ]]; then
+      printf '%s: compositor=%s routing=%s ags=%s\n' "${run##*/}" \
+        "$(marker_state "$(read_file "$run/compositor-start" 2>/dev/null || true)")" \
+        "$(marker_state "$(read_file "$run/workspace-routed" 2>/dev/null || true)")" \
+        "$(marker_state "$(read_file "$run/ags-component-host-main-complete" 2>/dev/null || true)")"
+    elif [[ "$mode" == "lazy-waybar" ]]; then
       waybar_state="$(read_file "$run/waybar-at-ags-ready" 2>/dev/null || printf missing)"
       printf '%s: compositor=%s waybar-at-ags-ready=%s ags=%s\n' "${run##*/}" \
         "$([[ -f "$run/compositor-start" ]] && printf recorded || printf missing)" \
@@ -287,6 +334,10 @@ report() {
   campaign="$(campaign_dir 2>/dev/null || true)"
   [[ -n "$campaign" ]] || fail "no current capture campaign"
   mode="$(campaign_mode)"
+  if [[ "$mode" == desktop ]]; then
+    python3 "$desktop_helper" report "$campaign" "$capture_timeout_seconds"
+    return
+  fi
   local -a complete_waybar=() complete_ags=()
   for run in "$campaign"/run-*; do
     [[ -d "$run" ]] || continue
@@ -361,9 +412,9 @@ report() {
 case "${1:-}" in
   arm) arm "${2:-}" ;;
   disarm) disarm ;;
-  begin) begin "${2:-}" "${3:-}" ;;
-  mark) mark "${2:-}" "${3:-}" "${4:-}" ;;
+  begin) begin "${@:2}" ;;
+  mark) mark "${@:2}" ;;
   status) status ;;
   report) report ;;
-  *) fail "usage: $0 {arm [eager|lazy-waybar]|disarm|status|report|begin SESSION TIMESTAMP|mark SESSION MARKER TIMESTAMP}" ;;
+  *) fail "usage: $0 {arm [eager|lazy-waybar|desktop]|disarm|status|report|begin SESSION TIMESTAMP|mark SESSION MARKER TIMESTAMP}" ;;
 esac

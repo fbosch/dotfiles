@@ -75,10 +75,29 @@ apply_startup_workspace_routing() {
 }
 
 run_startup_ready_actions() {
+  local session="${HYPR_STARTUP_BENCHMARK_SESSION:-}" started stamp marker
+  local recorder="$HOME/.config/hypr/benchmarks/startup-recorder.sh"
+  if [[ -n "$session" ]]; then
+    read -r started _ </proc/uptime
+  fi
   log_startup "startup_actions_begin"
   apply_startup_workspace_routing
   log_startup "workspace_routing_applied"
+  if [[ -n "$session" ]]; then
+    marker=routing-failed
+    if hypr_query j/monitors | jq -e --arg primary "$TARGET_MONITOR" --arg portrait "$PORTRAIT_MONITOR" '
+      any(.[]; .name == $primary and .activeWorkspace.id == 2 and .focused)
+      and any(.[]; .name == $portrait and .activeWorkspace.id == 1)' >/dev/null; then
+      marker=workspace-routed
+    fi
+    read -r stamp _ </proc/uptime
+    "$recorder" mark "$session" "$marker" "${stamp}0000000" "start=$started" >/dev/null 2>&1 &
+  fi
   play_bootup_sound
+  if [[ -n "$session" ]]; then
+    read -r stamp _ </proc/uptime
+    "$recorder" mark "$session" startup-actions-done "${stamp}0000000" >/dev/null 2>&1 || true
+  fi
   log_startup "startup_actions_done"
 }
 

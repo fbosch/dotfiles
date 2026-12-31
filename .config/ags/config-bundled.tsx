@@ -13,7 +13,8 @@ import GLib from "gi://GLib?version=2.0";
 const instanceName =
 	GLib.getenv("AGS_MEMORY_BENCHMARK_INSTANCE") ?? "ags-bundled";
 
-function recordStartupBenchmarkAgsReady(): void {
+const componentTimes: string[] = [];
+function recordStartupBenchmarkAgsReady(failures: number): void {
 	try {
 		if (instanceName !== "ags-bundled") return;
 		const benchmarkSession = GLib.getenv("HYPR_STARTUP_BENCHMARK_SESSION");
@@ -30,8 +31,17 @@ function recordStartupBenchmarkAgsReady(): void {
 		if (!uptime) throw new Error("Could not read /proc/uptime");
 		const timestamp = `${uptime[1]}.${uptime[2].slice(0, 9).padEnd(9, "0")}`;
 		const recorder = `${GLib.get_home_dir()}/.config/hypr/benchmarks/startup-recorder.sh`;
+		const marker = failures ? "ags-init-failed" : "ags-component-host-main-complete";
+		const details = [
+			`start=${GLib.getenv("HYPR_AGS_START") ?? ""}`,
+			`artifact-start=${GLib.getenv("HYPR_AGS_ARTIFACT_START") ?? ""}`,
+			`artifact-end=${GLib.getenv("HYPR_AGS_ARTIFACT_END") ?? ""}`,
+			...componentTimes,
+		];
 		GLib.spawn_command_line_async(
-			`${GLib.shell_quote(recorder)} mark ${GLib.shell_quote(benchmarkSession)} ags-component-host-main-complete ${timestamp}`,
+			[recorder, "mark", benchmarkSession, marker, timestamp, ...details]
+				.map((arg) => GLib.shell_quote(arg))
+				.join(" "),
 		);
 	} catch (error) {
 		console.error("[ags-bundled] Startup benchmark recorder failed:", error);
@@ -66,6 +76,9 @@ startComponentHost({
 	instanceName,
 	css: bundledCss,
 	onReady: recordStartupBenchmarkAgsReady,
+	onInitialized: GLib.getenv("HYPR_STARTUP_BENCHMARK_SESSION")
+		? (name, elapsedUs) => componentTimes.push(`component.${name}=${elapsedUs}`)
+		: undefined,
 	components: [
 		() => globalThis.ConfirmDialog,
 		() => globalThis.VolumeIndicator,

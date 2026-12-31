@@ -232,6 +232,9 @@ local function start_launch_worker()
 		.. command.arg("app-Hyprland-waybar-demand-" .. os.getenv("HYPRLAND_INSTANCE_SIGNATURE") .. ".service")
 		.. " -S both -- waybar"
 	local worker, err = workers.start("launch", function()
+		pcall(function()
+			require("benchmarks.startup-recorder").mark_waybar_request()
+		end)
 		return command.ok(process_command("replace-unit", launch) .. " >/dev/null 2>&1")
 	end, {
 		generation = intent_generation,

@@ -134,6 +134,10 @@ main() {
     log "════════════════════════════════════════"
     
     # Wait for Hyprland to be ready (listen for first event)
+    if [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]]; then
+        read -r HYPR_AGS_START _ </proc/uptime
+        export HYPR_AGS_START
+    fi
     wait_for_hyprland
 
     # Start the AGS process. Utility modules remain unloaded until requested.
@@ -179,6 +183,10 @@ main() {
     if [[ -d "$SYSTEM_GI_TYPELIB_PATH" ]]; then
         export GI_TYPELIB_PATH="$SYSTEM_GI_TYPELIB_PATH${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
     fi
+    if [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]]; then
+        read -r HYPR_AGS_ARTIFACT_START _ </proc/uptime
+        export HYPR_AGS_ARTIFACT_START
+    fi
     if ! publish_runtime_artifacts session; then
         release_start_lock "$startup_lock_fd"
         log "${RED}✗${NC} $RUNTIME_ARTIFACT_ERROR"
@@ -186,6 +194,10 @@ main() {
     fi
     if [[ -n "$RUNTIME_ARTIFACT_WARNING" ]]; then
         log "${YELLOW}⚠${NC} $RUNTIME_ARTIFACT_WARNING"
+    fi
+    if [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]]; then
+        read -r HYPR_AGS_ARTIFACT_END _ </proc/uptime
+        export HYPR_AGS_ARTIFACT_END
     fi
     if [[ "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY" == "true" ]]; then
         (exec {startup_lock_fd}>&-; exec "$AGS_CONFIG_DIR/scripts/run-runtime-artifact-host.sh" \

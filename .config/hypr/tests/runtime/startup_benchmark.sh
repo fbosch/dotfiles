@@ -118,6 +118,37 @@ set -e
 [[ "$invalid_mode_status" -eq 2 ]]
 [[ "$invalid_mode_output" == *'unknown capture mode: unknown'* ]]
 
+run_recorder arm desktop
+campaign="$state_dir/campaigns/$(<"$state_dir/current")"
+run_recorder begin current-session 8.000000000
+run_recorder mark desktop-1 workspace-routed 10.250000000 start=10.1
+run_recorder begin desktop-1 10.000000000 begin=9.80 end=9.95 plugins=1.500 wall.plugins=10
+run_recorder mark desktop-1 ags-component-host-main-complete 11.000000000 component.clock=1250 artifact-start=10.3 artifact-end=10.6
+run_recorder begin desktop-2 20.000000000
+run_recorder mark desktop-2 ags-component-host-main-complete 21.000000000
+run_recorder mark desktop-2 workspace-routed 22.000000000
+run_recorder begin desktop-3 30.000000000
+run_recorder mark desktop-3 workspace-routed 30.100000000
+run_recorder mark desktop-3 waybar-layer-mapped 30.200000000
+[[ -e "$state_dir/armed" ]]
+run_recorder mark desktop-3 ags-component-host-main-complete 33.000000000
+[[ ! -e "$state_dir/armed" ]]
+run_recorder mark desktop-3 startup-actions-done 35.100000000
+run_recorder mark desktop-3 waybar-layer-mapped 999.000000000
+printf '9.0\n' >"$campaign/run-1/login"
+report="$(run_recorder report)"
+grep -Fq 'Callback to desktop ready: 2000.00 [1000.00, 3000.00] (n=3)' <<<"$report"
+grep -Fq 'Login to desktop ready: 2000.00' <<<"$report"
+grep -Fq 'Lua CPU: plugins: 1.50' <<<"$report"
+grep -Fq 'AGS init: clock: 1.25' <<<"$report"
+grep -Fq 'Routing to sound script end: 5000.00' <<<"$report"
+grep -Fq 'AGS artifact preparation: 300.00' <<<"$report"
+run_recorder arm desktop
+run_recorder begin bad-login 10.000000000
+run_recorder mark bad-login routing-failed 10.100000000
+run_recorder mark bad-login ags-init-failed 11.000000000
+grep -Fq 'excluded: ags-init-failed, routing-failed' < <(run_recorder report)
+run_recorder disarm
 runtime_dir="$state_dir/runtime"
 mkdir -p \
 	"$runtime_dir/hypr/login-lua" \
@@ -162,9 +193,8 @@ assert(repeated_count == command_count)
 events["layer.opened"]({ namespace = "waybar" })
 events["layer.closed"]({ namespace = "waybar" })
 LUA
-first_command="$(head -n 1 "$commands_file")"
-[[ "$first_command" == *"startup-recorder.sh' 'begin' 'login-lua'"* ]]
-[[ ! "$first_command" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]
+[[ "$(head -n 1 "$commands_file")" == "uwsm finalize" ]]
+[[ "$(sed -n '2p' "$commands_file")" == *"startup-recorder.sh' 'begin' 'login-lua'"* ]]
 grep -Fq "startup-recorder.sh' 'mark' 'login-lua' 'waybar-layer-mapped'" "$commands_file"
 grep -Fq "uwsm-app -s s -- env HYPR_STARTUP_BENCHMARK_SESSION='login-lua' ~/.config/ags/start-daemons.sh" "$commands_file"
 grep -Fq 'runtime/desktop/waybar-monitor.sh' "$commands_file"

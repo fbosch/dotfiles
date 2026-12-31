@@ -69,6 +69,12 @@ if benchmark_armed then
 end
 
 local waybar_monitor = paths.runtime_script("desktop/waybar-monitor.sh")
+local ready_command = paths.runtime_script("startup/startup-desktop-ready.sh")
+local desktop_timing = benchmark_armed and startup_benchmark.desktop and startup_benchmark.desktop()
+if desktop_timing then
+	ready_command = startup_benchmark.wrap_ags_command(ready_command)
+end
+
 local commands = {
 	-- Start the demand owner early; it does not launch Waybar until requested.
 	session(waybar_monitor),
@@ -84,7 +90,7 @@ local commands = {
 	"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css",
 	session(ags_command),
 	background(paths.runtime_script("desktop/night-light.sh") .. " daemon"),
-	paths.runtime_script("startup/startup-desktop-ready.sh"),
+	ready_command,
 }
 
 if host == "rvn-pc" then
@@ -114,7 +120,9 @@ hl.on("hyprland.start", function()
 end)
 
 hl.on("layer.opened", function(layer)
-	if layer and layer.namespace == "waybar" then
+	if layer and layer.namespace == "hyprpaper" and desktop_timing then
+		record_benchmark(startup_benchmark.mark_wallpaper)
+	elseif layer and layer.namespace == "waybar" then
 		notify_waybar_monitor("layer-opened")
 		if benchmark_armed then
 			record_benchmark(startup_benchmark.mark_waybar_layer_mapped)

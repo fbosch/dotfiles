@@ -4,29 +4,46 @@ local config_dir = os.getenv("HOME") .. "/.config/hypr"
 
 package.path = config_dir .. "/?.lua;" .. config_dir .. "/?/init.lua;" .. package.path
 
-local loader = require("rule_loader")
+local ok, recorder = pcall(require, "benchmarks.startup-recorder")
+local timing, measure = pcall(function()
+	return ok and recorder.start_config()
+end)
+if not timing or type(measure) ~= "function" then
+	measure = function(_, callback, ...)
+		return callback(...)
+	end
+end
 
-require("base")
-require("plugins")
-require("programs")
-require("monitors")
-require("layouts.ultrawide_master")
-require("layouts.portrait_rows")
-require("rules.workspace")
-require("keybinds")
-require("runtime.windows.minimized-state").register_lifecycle()
-require("animations")
+local function load(name)
+	return measure(name, require, name)
+end
 
-local generated = loader.apply_window_rule_phase(config_dir, "generated")
+local loader = load("rule_loader")
 
-require("rules")
+load("base")
+load("plugins")
+load("programs")
+load("monitors")
+load("layouts.ultrawide_master")
+load("layouts.portrait_rows")
+load("rules.workspace")
+load("keybinds")
+load("runtime.windows.minimized-state").register_lifecycle()
+load("animations")
 
-require("environment")
-require("appearance")
+local generated = measure("generated-rules", loader.apply_window_rule_phase, config_dir, "generated")
+
+load("rules")
+
+load("environment")
+load("appearance")
 -- Config loading covers startup and reload; restore the in-session overlay without another reload.
-require("profiles").apply_current()
-require("rules.layer")
-require("input")
-require("autostart")
+measure("profile-overlay", load("profiles").apply_current)
+load("rules.layer")
+load("input")
+load("autostart")
 
 loader.report_results({ generated })
+if timing and ok and recorder.finish_config then
+	pcall(recorder.finish_config)
+end
