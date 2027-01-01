@@ -201,6 +201,9 @@ local function report(campaign, timeout)
 			return
 		end
 		print(string.format("%s: desktop ready %.0f ms after hyprland.start", run, (ready - start) * 1000))
+		if values["ags-cache-hit"] then
+			print(run .. ": AGS cache " .. (values["ags-cache-hit"] == 1 and "hit" or "miss"))
+		end
 		if names["wallpaper-startup"] then
 			print(run .. ": wallpaper " .. read(campaign .. "/" .. run .. "/wallpaper-startup"))
 		end
@@ -218,6 +221,7 @@ local function report(campaign, timeout)
 		table.sort(keys)
 		for _, name in ipairs(keys) do
 			local component = name:match("^ags%-component%.(.+)")
+			local cache = name:match("^ags%-cache%.(.+)")
 			local wall = name:match("^config%-wall%.(.+)")
 			local cpu = name:match("^config%-(.+)")
 			local backend = name:match("^backend%-(.+)")
@@ -225,6 +229,8 @@ local function report(campaign, timeout)
 				sample("Aquamarine: " .. backend, values[name] * 1000)
 			elseif component then
 				sample("AGS init: " .. component, values[name] / 1000)
+			elseif cache then
+				sample("AGS cache: " .. cache, values[name] / 1000)
 			elseif wall then
 				sample("Lua wall: " .. wall, values[name])
 			elseif cpu and cpu ~= "begin" and cpu ~= "end" then

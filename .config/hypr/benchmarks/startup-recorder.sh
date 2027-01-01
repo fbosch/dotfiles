@@ -272,6 +272,15 @@ mark() {
     record_details "$run_dir" routing "${@:4}"
   elif [[ "$marker" == ags-component-host-main-complete || "$marker" == ags-init-failed ]]; then
     record_details "$run_dir" ags "${@:4}"
+    # The AGS host inherits the publisher's private generation, not a shared log.
+    local generation="${AGS_RUNTIME_ARTIFACT_GENERATION_DIR:-}" detail
+    if [[ -n "$generation" && -f "$generation/cache-timing" && ! -L "$generation/cache-timing" ]]; then
+      while IFS= read -r detail; do
+        if [[ "$detail" == cache.* || "$detail" == cache-hit=* ]]; then
+          record_details "$run_dir" ags "$detail"
+        fi
+      done <"$generation/cache-timing"
+    fi
   fi
   finish_if_complete
 }

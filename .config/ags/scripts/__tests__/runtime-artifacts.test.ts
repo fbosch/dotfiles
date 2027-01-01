@@ -7,6 +7,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -124,6 +125,41 @@ test("fresh sessions reuse both bundles and invalidate on source, dependency and
   await writeExecutable(join(dirname(root), "bin", "ags-bundle-runtime"), "#!/bin/sh\\nexit 0\\n");
   await session(fixture);
   expect(await builds(fixture)).toBe(8);
+});
+
+test("batched validation detects same-size edits even with the original timestamp", async () => {
+  const fixture = await createFixture();
+  const root = join(fixture.configDirectory, "components");
+  await mkdir(root);
+  await Promise.all(Array.from({ length: 110 }, (_, i) =>
+    writeFile(join(root, `component-${i}.ts`), "before"),
+  ));
+  const source = join(root, "component-99.ts");
+  const stamp = new Date("2025-01-01T00:00:00Z");
+  await utimes(source, stamp, stamp);
+  await session(fixture);
+  await session(fixture);
+  expect(await builds(fixture)).toBe(2);
+  await writeFile(source, "edited");
+  await utimes(source, stamp, stamp);
+  await session(fixture);
+  expect(await builds(fixture)).toBe(4);
+});
+
+test("benchmark details distinguish rebuilding from restoring a verified generation", async () => {
+  const fixture = await createFixture();
+  fixture.environment.HYPR_STARTUP_BENCHMARK_SESSION = "fixture";
+  const first = await session(fixture);
+  const second = await session(fixture);
+  const miss = await Bun.file(join(first, "cache-timing")).text();
+  const hit = await Bun.file(join(second, "cache-timing")).text();
+  expect(miss).toContain("cache-hit=0\n");
+  expect(miss).toMatch(/^cache\.rebuild-publication=\d+$/m);
+  expect(hit).toContain("cache-hit=1\n");
+  for (const phase of ["traversal", "hashing", "verification", "publication"]) {
+    expect(hit).toMatch(new RegExp(`^cache\\.${phase}=\\d+$`, "m"));
+  }
+  expect(await builds(fixture)).toBe(2);
 });
 
 test("changes to symlinked entrypoints and external design tokens invalidate the pair", async () => {

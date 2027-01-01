@@ -2,6 +2,7 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -19,22 +20,22 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 const names = ["ags-bundled-executable", "ags-about-this-pc-executable"];
 const uid = userInfo().uid;
 
-function fingerprint(config: string) {
-  const hash = new Bun.CryptoHasher("sha256");
+async function fingerprint(config: string, timing: (phase: string) => void) {
+  const inputs: (string | { file: string })[] = [];
   const seen = new Set<string>();
   function include(path: string) {
-    hash.update(path + "\0");
+    inputs.push(path + "\0");
     if (!existsSync(path)) {
-      hash.update("missing\0");
+      inputs.push("missing\0");
       return;
     }
     const actual = realpathSync.native(path);
-    hash.update(actual + "\0");
+    inputs.push(actual + "\0");
     if (seen.has(actual) || actual.startsWith("/nix/store/")) return;
     seen.add(actual);
     const info = lstatSync(actual);
     if (info.isFile()) {
-      hash.update(Bun.SHA256.hash(readFileSync(actual)));
+      inputs.push({ file: actual });
     } else if (info.isDirectory()) {
       for (const child of readdirSync(actual).sort()) {
         if (!["__tests__", "__benchmarks__", ".git"].includes(child)) include(join(actual, child));
@@ -74,6 +75,18 @@ function fingerprint(config: string) {
     for (const name of new Set(["ags", "gnim", ...dependencies.sort()]))
       include(join(root, "node_modules", name));
   }
+  // Bound concurrent reads and hash in traversal order, not completion order.
+  const hash = new Bun.CryptoHasher("sha256");
+  timing("traversal");
+  const batchSize = 96;
+  for (let i = 0; i < inputs.length; i += batchSize) {
+    const parts = await Promise.all(inputs.slice(i, i + batchSize).map(async (input) => {
+      if (typeof input === "string") return input;
+      return Bun.SHA256.hash(await Bun.file(input.file).arrayBuffer());
+    }));
+    for (const part of parts) hash.update(part);
+  }
+  timing("hashing");
   return hash.digest("hex");
 }
 
@@ -121,13 +134,37 @@ function sessionModule(wrapper: Buffer) {
   return Buffer.concat([header, payload.subarray(start)]);
 }
 
-function main(config: string, generation: string, previous: string) {
+function cacheTiming(generation: string, rebuilding: boolean) {
+  const enabled = Boolean(process.env.HYPR_STARTUP_BENCHMARK_SESSION);
+  const samples: string[] = [];
+  let previous = enabled ? performance.now() : 0;
+  function mark(phase: string) {
+    if (!enabled) return;
+    const now = performance.now();
+    const label = rebuilding ? `rebuild-${phase}` : phase;
+    samples.push(`cache.${label}=${Math.round((now - previous) * 1000)}`);
+    previous = now;
+  }
+  function finish(hit?: boolean) {
+    if (!enabled) return;
+    if (hit !== undefined) samples.push(`cache-hit=${Number(hit)}`);
+    try {
+      appendFileSync(join(generation, "cache-timing"), samples.join("\n") + "\n", { mode: 0o600 });
+    } catch {
+      // Benchmark diagnostics must not turn a cache hit into a rebuild.
+    }
+  }
+  return { mark, finish };
+}
+
+async function main(config: string, generation: string, previous: string) {
   const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ags-session");
   if (!isAbsolute(cache)) return;
   mkdirSync(cache, { recursive: true, mode: 0o700 });
   const dir = lstatSync(cache);
   if (!dir.isDirectory() || dir.uid !== uid || dir.mode & 0o077) return;
-  const key = fingerprint(config);
+  const timing = cacheTiming(generation, Boolean(previous));
+  const key = await fingerprint(config, timing.mark);
   if (previous) {
     // Don't publish under the wrong key if sources changed during compilation.
     if (previous !== key) return;
@@ -139,6 +176,8 @@ function main(config: string, generation: string, previous: string) {
     }
     names.forEach((name, i) => publish(join(cache, name), blobs[i]));
     publish(join(cache, "manifest"), manifest(key, blobs));
+    timing.mark("publication");
+    timing.finish();
     return;
   }
 
@@ -147,11 +186,14 @@ function main(config: string, generation: string, previous: string) {
     if (saved.startsWith(key + "\n")) {
       const blobs = names.map((name) => readPrivate(join(cache, name)));
       if (saved === manifest(key, blobs)) {
+        timing.mark("verification");
         names.forEach((name, i) => {
           const output = join(generation, name);
           writeFileSync(output, blobs[i], { mode: 0o700 });
           chmodSync(output, 0o700);
         });
+        timing.mark("publication");
+        timing.finish(true);
         console.log("hit");
         return;
       }
@@ -159,11 +201,13 @@ function main(config: string, generation: string, previous: string) {
   } catch {
     // Missing or damaged entries are cache misses. The publisher builds both files.
   }
+  timing.mark("verification");
+  timing.finish(false);
   console.log(key);
 }
 
 try {
-  main(resolve(Bun.argv[2]), Bun.argv[3], Bun.argv[4]);
+  await main(resolve(Bun.argv[2]), Bun.argv[3], Bun.argv[4]);
 } catch (error) {
   console.error("AGS session cache unavailable:", error);
   process.exitCode = 1;

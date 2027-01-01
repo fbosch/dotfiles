@@ -123,7 +123,9 @@ campaign="$state_dir/campaigns/$(<"$state_dir/current")"
 run_recorder begin current-session 8.000000000
 run_recorder mark desktop-1 workspace-routed 10.250000000 start=10.1
 run_recorder begin desktop-1 10.000000000 begin=9.80 end=9.95 plugins=1.500 wall.plugins=10
-run_recorder mark desktop-1 ags-component-host-main-complete 11.000000000 component.clock=1250 artifact-start=10.3 artifact-end=10.6
+mkdir "$state_dir/generation"
+printf '%s\n' cache-hit=1 cache.traversal=12500 cache.hashing=18250 cache.verification=5100 cache.publication=750 >"$state_dir/generation/cache-timing"
+AGS_RUNTIME_ARTIFACT_GENERATION_DIR="$state_dir/generation" run_recorder mark desktop-1 ags-component-host-main-complete 11.000000000 component.clock=1250 artifact-start=10.3 artifact-end=10.6
 run_recorder begin desktop-2 20.000000000
 run_recorder mark desktop-2 ags-component-host-main-complete 21.000000000
 run_recorder mark desktop-2 workspace-routed 22.000000000
@@ -144,6 +146,11 @@ grep -Fq 'Lua CPU: plugins: 1.50' <<<"$report"
 grep -Fq 'AGS init: clock: 1.25' <<<"$report"
 grep -Fq 'Routing to sound script end: 5000.00' <<<"$report"
 grep -Fq 'AGS artifact preparation: 300.00' <<<"$report"
+grep -Fq 'run-1: AGS cache hit' <<<"$report"
+grep -Fq 'AGS cache: traversal: 12.50 [12.50, 12.50] (n=1)' <<<"$report"
+grep -Fq 'AGS cache: hashing: 18.25' <<<"$report"
+grep -Fq 'AGS cache: verification: 5.10' <<<"$report"
+grep -Fq 'AGS cache: publication: 0.75' <<<"$report"
 grep -Fq 'Login to compositor process: 300.00' <<<"$report"
 grep -Fq 'Login to start callback: 1000.00' <<<"$report"
 grep -Fq 'Compositor process to start callback: 700.00' <<<"$report"
