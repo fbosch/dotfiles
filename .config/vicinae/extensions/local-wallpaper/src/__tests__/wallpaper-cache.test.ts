@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { cacheWallpaperAssignments } from "../utils/wallpaper-cache.ts";
+import { cacheWallpaperAssignments, swaybgLayout } from "../utils/wallpaper-cache.ts";
 import { buildHyprpaperConfig, parseWallpaperAssignments } from "../utils/hyprpaper-config.ts";
 
 for (const monitors of [["__all__"], ["DP-2"], ["DP-2", "HDMI-A-2"]]) {
@@ -95,5 +95,53 @@ test("alpha, 16-bit and unconvertible PNGs keep their original bytes", async (t)
 		const path = (await cacheWallpaperAssignments(assignments, join(root, "cache"))).get("__all__")!.path;
 		assert.match(path, /\.png$/);
 		assert.deepEqual(await readFile(path), image);
+	}
+});
+
+test("swaybg prepares physical output sizes without changing saved assignments", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "wallpaper-cache-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const source = join(root, "gray.png");
+	await writeFile(source, execFileSync("magick", ["-size", "128x72", "gradient:black-white",
+		"-depth", "8", "-define", "png:color-type=0", "PNG:-"]));
+	const layout = await cacheWallpaperAssignments(
+		new Map([["__all__", { path: source, fillMode: "fill" as const }]]), join(root, "images"));
+	const outputs = [
+		{ name: "DP-2", width: 90, height: 45, transform: 0 },
+		{ name: "HDMI-A-2", width: 60, height: 31, transform: 3 },
+	];
+	assert.deepEqual(await swaybgLayout(layout, outputs, false), layout);
+	const prepared = await swaybgLayout(layout, outputs, true);
+	assert.equal(layout.size, 1);
+	assert.deepEqual(prepared.get("__all__"), layout.get("__all__"));
+	for (const [name, width, height] of [["DP-2", 90, 45], ["HDMI-A-2", 31, 60]] as const) {
+		const bmp = await readFile(prepared.get(name)!.path);
+		assert.equal(bmp.readUInt32LE(18), width);
+		assert.equal(bmp.readUInt32LE(22), height);
+	}
+	assert.deepEqual(await swaybgLayout(layout, outputs, false), prepared);
+	const path = prepared.get("HDMI-A-2")!.path;
+	await writeFile(path, "broken");
+	assert.equal((await swaybgLayout(layout, outputs, false)).get("HDMI-A-2"), undefined);
+	await swaybgLayout(layout, outputs, true);
+	assert.equal((await readFile(path)).readUInt32LE(18), 31);
+});
+
+test("swaybg separates fill modes, preserves tiling and falls back on a size change", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "wallpaper-cache-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const source = join(root, "wallpaper.jpg");
+	await writeFile(source, execFileSync("magick", ["-size", "90x45", "xc:red", "jpg:-"]));
+	const outputs = [{ name: "DP", width: 32, height: 32, transform: 0 }];
+	for (const fillMode of ["cover", "contain", "tile"] as const) {
+		const layout = await cacheWallpaperAssignments(new Map([["DP", { path: source, fillMode }]]), root);
+		const path = (await swaybgLayout(layout, outputs, true)).get("DP")!.path;
+		if (fillMode === "tile") {
+			assert.equal(path, layout.get("DP")!.path);
+			continue;
+		}
+		const top = execFileSync("magick", [path, "-crop", "1x1+0+0", "-depth", "8", "rgb:-"]);
+		assert.equal(top[0] > 200, fillMode === "cover");
+		assert.deepEqual(await swaybgLayout(layout, [{ ...outputs[0], width: 40 }], false), layout);
 	}
 });

@@ -19,7 +19,8 @@ import {
 	parseWallpaperAssignments,
 	type WallpaperConfig,
 } from "./hyprpaper-config.ts";
-import { cacheWallpaperAssignments } from "./wallpaper-cache.ts";
+import { getConnectedMonitors } from "./monitors.ts";
+import { cacheWallpaperAssignments, swaybgLayout } from "./wallpaper-cache.ts";
 
 const run = promisify(execFile);
 const statePath = join(
@@ -144,7 +145,11 @@ async function executable(name: Renderer) {
 	}
 }
 
-export async function commandFor(session: Session, running: Renderer[]) {
+export async function commandFor(
+	session: Session,
+	running: Renderer[],
+	generate = false,
+) {
 	const names: Renderer[] = ["swaybg", "hyprpaper"];
 	const paths = {
 		swaybg: await executable("swaybg"),
@@ -164,8 +169,28 @@ export async function commandFor(session: Session, running: Renderer[]) {
 			throw new Error("Invalid wallpaper path or monitor.");
 		await access(image.path, constants.R_OK);
 	}
-	if (name === "swaybg")
-		return { name, binary, args: swaybgArgs(session.assignments) };
+	if (name === "swaybg") {
+		const monitors = await getConnectedMonitors();
+		const layout = await swaybgLayout(session.assignments, monitors, generate);
+		const args = swaybgArgs(layout);
+		if (!generate || !monitors.length) return { name, binary, args };
+		const sizes: Record<string, number> = {};
+		for (const { path } of layout.values()) {
+			sizes[path] = (await stat(path)).size;
+		}
+		const startup = {
+			monitors: monitors.map(({ name, width, height, transform, scale }) => ({
+				name,
+				width,
+				height,
+				transform,
+				scale,
+			})),
+			args,
+			sizes,
+		};
+		return { name, binary, args, startup };
+	}
 
 	const base =
 		(await optionalFile(session.configPath)) ?? "splash = false\nipc = true\n";
@@ -270,7 +295,10 @@ async function replaceRenderer(
 	}
 }
 
-export async function restore(restart: boolean) {
+export async function restore(
+	restart: boolean,
+	swaybgEnvironment?: () => NodeJS.ProcessEnv,
+) {
 	const session = await readSession();
 	const owners = await activeRenderers();
 	const command = await commandFor(session, [...owners.values()]);
@@ -284,7 +312,9 @@ export async function restore(restart: boolean) {
 	process.execve(
 		command.binary,
 		[command.binary, ...command.args],
-		process.env,
+		command.name === "swaybg" && swaybgEnvironment
+			? swaybgEnvironment()
+			: process.env,
 	);
 }
 
@@ -299,13 +329,21 @@ export async function applyLayout(
 		configPath: resolve(configPath.replace(/^~\//, `${homedir()}/`)),
 		assignments: await cacheWallpaperAssignments(assignments),
 	};
-	await replaceRenderer(
-		await commandFor(session, [...owners.values()]),
-		owners,
-	);
+	const command = await commandFor(session, [...owners.values()], true);
+	await replaceRenderer(command, owners);
+	await saveSession(session, command);
+}
+
+// Commit the fast path with the canonical layout, never as a separate script.
+export async function saveSession(
+	session: Session,
+	command: Awaited<ReturnType<typeof commandFor>>,
+	file = statePath,
+) {
 	const json = JSON.stringify(
 		{
 			...session,
+			swaybg: command.startup,
 			assignments: Array.from(session.assignments, ([monitor, image]) => ({
 				monitor,
 				...image,
@@ -314,5 +352,5 @@ export async function applyLayout(
 		null,
 		2,
 	);
-	await atomicWrite(statePath, `${json}\n`);
+	await atomicWrite(file, `${json}\n`);
 }

@@ -39,7 +39,8 @@ The action panel also exposes monitor and fill-mode choices for applying to all 
 - Monitors are read from `hyprctl monitors -j`.
 - The first launch reads existing assignments from `~/.config/hypr/hyprpaper.conf` if no layout has been saved.
 - Applying a wallpaper saves the selection, cached image paths, monitor assignments and fill modes in `$XDG_STATE_HOME/vicinae/local-wallpaper/layout.json` (default state directory: `~/.local/state`).
-- Hyprland autostart and desktop recovery use `bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts`. Stow the extension sources alongside the Hyprland configuration.
+- For swaybg, applying an eligible image also caches a BMP sized to each connected monitor and fill mode. Login reuses matching files without resizing. A missing or invalid size variant falls back to the full-resolution image. Reapply the wallpaper after changing resolution to prepare new sizes. Tiled images retain their original dimensions.
+- On rvn-pc, Vicinae saves swaybg arguments alongside the layout. Hyprland uses them directly at login when the outputs and cached files match. Other layouts and desktop recovery use `bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts`. Stow the extension sources alongside the Hyprland configuration.
 - Wallhaven’s Download and Apply uses the last saved renderer preference.
 
 ## Troubleshooting

@@ -4,6 +4,7 @@ local config_dir = script_path:match("^(.*)/tests/autostart_spec%.lua$") or ".co
 describe("session autostart", function()
 	it("finalizes UWSM before launching session applications", function()
 		local modules = {
+			["lib.wallpaper"] = { startup = function() end },
 			["lib.command"] = {
 				line = function(value)
 					return value
@@ -61,5 +62,12 @@ describe("session autostart", function()
 		local swaync_launcher =
 			"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync "
 		assert(table.concat(commands, "\n"):find(swaync_launcher, 1, true), "missing SwayNC blur workaround")
+
+		modules["lib.wallpaper"].startup = function()
+			return "/run/current-system/sw/bin/swaybg -o DP-2"
+		end
+		commands = {}
+		events["hyprland.start"]()
+		assert.matches(" %-%- /run/current%-system/sw/bin/swaybg %-o DP%-2$", commands[2])
 	end)
 end)

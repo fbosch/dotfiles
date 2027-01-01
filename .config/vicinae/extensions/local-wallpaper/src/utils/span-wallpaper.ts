@@ -25,7 +25,7 @@ export type SpanLayout = {
 	crops: SpanCrop[];
 };
 
-function getEffectiveDimensions(monitor: Monitor): {
+export function getEffectiveDimensions(monitor: Pick<Monitor, "width" | "height" | "transform">): {
 	width: number;
 	height: number;
 } {

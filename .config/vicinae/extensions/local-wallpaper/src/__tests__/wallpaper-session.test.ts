@@ -9,6 +9,7 @@ import {
 	selectRenderer,
 	swaybgArgs,
 	commandFor,
+	saveSession,
 } from "../utils/wallpaper-session.ts";
 
 test("automatic keeps an installed active renderer, then prefers swaybg", () => {
@@ -111,6 +112,36 @@ test("existing Hyprpaper config seeds the first login; the saved layout then tak
 			"-m",
 			"stretch",
 		]);
+	} finally {
+		process.env.PATH = oldPath;
+	}
+});
+
+test("applying a layout saves a matching launch plan but keeps the original assignments", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "wallpaper-plan-"));
+	t.after(() => rm(root, { force: true, recursive: true }));
+	const state = join(root, "layout.json");
+	const image = join(root, "wallpaper.bmp");
+	const output = { name: "DP-2", width: 2560, height: 1440, transform: 3, scale: 1 };
+	await writeFile(image, "image");
+	await writeFile(join(root, "swaybg"), "#!/bin/sh\n", { mode: 0o700 });
+	await writeFile(join(root, "hyprctl"), `#!/bin/sh\necho '${JSON.stringify([output])}'\n`, { mode: 0o700 });
+	const session = {
+		renderer: "auto" as const,
+		configPath: join(root, "hyprpaper.conf"),
+		assignments: new Map([["DP-2", { path: image, fillMode: "fill" as const }]]),
+	};
+	const oldPath = process.env.PATH;
+	try {
+		process.env.PATH = root;
+		const command = await commandFor(session, [], true);
+		assert.deepEqual(command.startup, {
+			monitors: [output],
+			args: ["-o", "DP-2", "-i", image, "-m", "stretch"],
+			sizes: { [image]: 5 },
+		});
+		await saveSession(session, command, state);
+		assert.deepEqual(await readSession(session.configPath, state), session);
 	} finally {
 		process.env.PATH = oldPath;
 	}

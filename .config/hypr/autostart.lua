@@ -76,6 +76,9 @@ if desktop_timing then
 end
 
 local wallpaper_command = "bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts"
+if desktop_timing then
+	wallpaper_command = wallpaper_command .. " --benchmark"
+end
 local commands = {
 	-- Start the demand owner early; it does not launch Waybar until requested.
 	session(waybar_monitor),
@@ -94,22 +97,37 @@ local commands = {
 	ready_command,
 }
 
-if host == "rvn-pc" then
-	table.insert(commands, 1, "xrandr --output DP-2 --primary")
+local function start_wallpaper()
+	-- Query the compositor only at the start callback, not during config load.
+	local ok, prepared = pcall(function()
+		return require("lib.wallpaper").startup()
+	end)
+	local launch = wallpaper_command
+	if ok and prepared then
+		launch = prepared
+		if desktop_timing then
+			local traced, wrapped = pcall(startup_benchmark.wrap_swaybg, prepared)
+			if traced and wrapped then
+				launch = wrapped
+			end
+		end
+	end
 	-- session-graphical.slice waits for graphical-session.target. Start in
 	-- its parent instead and retain explicit logout and shutdown handling.
-	table.insert(
-		commands,
-		1,
+	hl.exec_cmd(
 		"systemd-run --user --scope --slice=session.slice"
 			.. " --property=PartOf=graphical-session.target"
 			.. " --property=Conflicts=wayland-session-shutdown.target --property=Before=wayland-session-shutdown.target"
 			.. " --quiet --collect --same-dir -- "
-			.. wallpaper_command
+			.. launch
 	)
 end
 
 local function run_commands()
+	if host == "rvn-pc" then
+		start_wallpaper()
+		hl.exec_cmd("xrandr --output DP-2 --primary")
+	end
 	for _, startup_command in ipairs(commands) do
 		if startup_command then
 			hl.exec_cmd(startup_command)
