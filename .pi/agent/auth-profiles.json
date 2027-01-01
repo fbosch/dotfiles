@@ -3,13 +3,11 @@
   "hostDefaults": {
     "rvn-pc": [
       "fbb",
-      "jpb",
       "ct"
     ],
     "rvn-mac": [
       "ct",
-      "fbb",
-      "jpb"
+      "fbb"
     ],
     "kmd-mac": [
       "ct"
@@ -22,8 +20,7 @@
       "owner": "fbosch",
       "repository": "*",
       "profiles": [
-        "fbb",
-        "jpb"
+        "fbb"
       ]
     },
     {
@@ -41,8 +38,7 @@
       "repository": "*",
       "profiles": [
         "ct",
-        "fbb",
-        "jpb"
+        "fbb"
       ]
     }
   ]
