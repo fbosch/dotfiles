@@ -295,10 +295,7 @@ async function replaceRenderer(
 	}
 }
 
-export async function restore(
-	restart: boolean,
-	swaybgEnvironment?: () => NodeJS.ProcessEnv,
-) {
+export async function restore(restart: boolean) {
 	const session = await readSession();
 	const owners = await activeRenderers();
 	const command = await commandFor(session, [...owners.values()]);
@@ -309,13 +306,7 @@ export async function restore(
 	// Keep the renderer in the session scope created by Hyprland autostart.
 	if (!process.execve)
 		throw new Error("The wallpaper launcher requires Bun with execve support.");
-	process.execve(
-		command.binary,
-		[command.binary, ...command.args],
-		command.name === "swaybg" && swaybgEnvironment
-			? swaybgEnvironment()
-			: process.env,
-	);
+	process.execve(command.binary, [command.binary, ...command.args], process.env);
 }
 
 export async function applyLayout(

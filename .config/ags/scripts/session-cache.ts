@@ -1,4 +1,5 @@
 // Called under the runtime publisher's flock. Only a complete, verified pair is reusable.
+import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -82,10 +83,10 @@ function readPrivate(path: string) {
   return readFileSync(path);
 }
 
-function publish(path: string, data: Uint8Array | string) {
+function publish(path: string, data: Uint8Array | string, mode = 0o600) {
   const tmp = path + "." + randomUUID();
   try {
-    writeFileSync(tmp, data, { mode: 0o600, flag: "wx" });
+    writeFileSync(tmp, data, { mode, flag: "wx" });
     renameSync(tmp, path);
   } finally {
     if (existsSync(tmp)) unlinkSync(tmp);
@@ -94,6 +95,30 @@ function publish(path: string, data: Uint8Array | string) {
 
 function manifest(key: string, blobs: Uint8Array[]) {
   return [key, ...blobs.map((blob) => Bun.SHA256.hash(blob, "hex"))].join("\n");
+}
+
+// AGS 3.1 emits a Bash heredoc, even for a .js output. Decode it once at
+// publication, retaining the pinned runtime and preload without evaluating shell.
+function sessionModule(wrapper: Buffer) {
+  const lines = wrapper.toString("utf8").trimEnd().split("\n");
+  if (
+    lines.length !== 8 || !/^#!\/[\w./+-]+\/bash$/.test(lines[0]) ||
+    !/^file="\$\{XDG_RUNTIME_DIR:-\/tmp\}\/[\w-]+-ags\.js"$/.test(lines[1]) ||
+    lines[2] || !/^\/[\w./+-]+\/cat <<EOF \| \/[\w./+-]+\/base64 --decode > \$file$/.test(lines[3]) ||
+    lines[5] !== "EOF" || lines[6]
+  ) return;
+
+  const runtime = /^LD_PRELOAD="(\/nix\/store\/[\w.+-]+\/lib\/libgtk4-layer-shell\.so)" (\/nix\/store\/[\w.+-]+\/bin\/gjs) -m \$file \$@$/.exec(lines[7]);
+  if (!runtime) return;
+  const header = Buffer.from(`#!/usr/bin/env -S LD_PRELOAD=${runtime[1]} ${runtime[2]} -m\n`);
+  // The Linux script interpreter line must fit in the kernel's 256-byte buffer.
+  if (header.length > 255) return;
+  const payload = Buffer.from(lines[4], "base64");
+  if (!payload.length || payload.toString("base64") !== lines[4]) return;
+  const shebang = payload[0] === 35 && payload[1] === 33;
+  const start = shebang ? payload.indexOf(10) + 1 : 0;
+  if (shebang && (start === 0 || start === payload.length)) return;
+  return Buffer.concat([header, payload.subarray(start)]);
 }
 
 function main(config: string, generation: string, previous: string) {
@@ -107,6 +132,11 @@ function main(config: string, generation: string, previous: string) {
     // Don't publish under the wrong key if sources changed during compilation.
     if (previous !== key) return;
     const blobs = names.map((name) => readFileSync(join(generation, name)));
+    const module = sessionModule(blobs[0]);
+    if (module) {
+      publish(join(generation, names[0]), module, 0o700);
+      blobs[0] = module;
+    }
     names.forEach((name, i) => publish(join(cache, name), blobs[i]));
     publish(join(cache, "manifest"), manifest(key, blobs));
     return;

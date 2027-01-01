@@ -403,3 +403,61 @@ test("concurrent first publication serializes through the shared lock", async ()
   const exitCodes = await Promise.all(processes.map((process) => process.exited));
   expect(exitCodes).toEqual([0, 0]);
 });
+
+test("the first and cached session run the decoded module with AGS's GJS and GTK runtime", async () => {
+  const fixture = await createFixture();
+  const root = dirname(fixture.configDirectory);
+  const payload = "print('ready');\n";
+  const encoded = btoa("#!/usr/bin/env -S ags run\n" + payload);
+  const gtk = "/nix/store/0123456789abcdef0123456789abcdef-gtk4-layer-shell-1/lib/libgtk4-layer-shell.so";
+  const gjs = "/nix/store/0123456789abcdef0123456789abcdef-gjs-1/bin/gjs";
+  const wrapper = [
+    "#!/bin/bash",
+    'file="${XDG_RUNTIME_DIR:-/tmp}/IyEvdX-ags.js"',
+    "",
+    "/bin/cat <<EOF | /bin/base64 --decode > $file",
+    encoded,
+    "EOF",
+    "",
+    `LD_PRELOAD="${gtk}" ${gjs} -m $file $@`,
+  ].join("\n");
+  await writeFile(join(root, "wrapper"), wrapper);
+  await writeExecutable(join(root, "bin", "ags"), `#!/usr/bin/env bash
+echo build >> "$AGS_CONFIG_DIR/builds"
+cp "$AGS_CONFIG_DIR/../wrapper" "\${@: -1}"
+chmod 755 "\${@: -1}"
+`);
+  for (const dir of [await session(fixture), await session(fixture)]) {
+    const host = join(dir, "ags-bundled-executable");
+    expect(await Bun.file(host).text()).toBe(`#!/usr/bin/env -S LD_PRELOAD=${gtk} ${gjs} -m\n${payload}`);
+    expect((await stat(host)).mode & 0o777).toBe(0o700);
+    expect(await Bun.file(join(dir, "ags-about-this-pc-executable")).text()).toBe(wrapper);
+  }
+  expect(await builds(fixture)).toBe(2);
+});
+
+test("the launcher checks the running instance even on an idle Hyprland socket", async () => {
+  const fixture = await createFixture();
+  const root = dirname(fixture.configDirectory);
+  await mkdir(join(root, ".config"));
+  await symlink(fixture.configDirectory, join(root, ".config/ags"));
+  await symlink(dirname(publisher), join(fixture.configDirectory, "scripts"));
+  await writeExecutable(join(root, "bin", "ags"), '#!/bin/sh\n[ "$1" = list ] || exit 1\necho ags-bundled\n');
+  const directory = join(fixture.runtimeDirectory, "hypr/idle");
+  await mkdir(directory, { recursive: true });
+  const listener = Bun.listen({
+    unix: join(directory, ".socket2.sock"),
+    socket: { data() {} },
+  });
+  try {
+    const result = Bun.spawnSync({
+      cmd: ["timeout", "2s", "bash", resolve(dirname(publisher), "../start-daemons.sh")],
+      env: { ...fixture.environment, HOME: root, HYPRLAND_INSTANCE_SIGNATURE: "idle" },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(await Bun.file(join(fixture.runtimeDirectory, "ags-daemons.log")).text())
+      .toContain("Bundled daemon already running: ags-bundled");
+  } finally {
+    listener.stop(true);
+  }
+});

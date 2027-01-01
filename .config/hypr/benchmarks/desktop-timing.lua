@@ -52,46 +52,6 @@ local function collect_backend(path, write)
 	log:close()
 end
 
-local function collect_wallpaper(path, write)
-	local trace = io.open(path, "r")
-	if not trace then
-		return
-	end
-	local first, cpu_start, loading, painting
-	local decode, paint = 0, 0
-	for line in trace:lines() do
-		local stage, boot_us, cpu_us = line:match("^(%a+) (%d+) (%d+)$")
-		if not stage then
-			break
-		end
-		local now, cpu = tonumber(boot_us) / 1e6, tonumber(cpu_us) / 1e6
-		if stage == "launcher" or stage == "exec" or stage == "connect" or stage == "direct" then
-			write("swaybg-" .. stage, now)
-		elseif stage == "load" then
-			loading = now
-			if not first then
-				first, cpu_start = now, cpu
-				write("swaybg-load", now)
-			end
-		elseif stage == "loaded" and loading then
-			decode = decode + now - loading
-			loading = nil
-		elseif stage == "paint" then
-			painting = now
-		elseif stage == "painted" and painting then
-			paint = paint + now - painting
-			painting = nil
-		elseif stage == "submitted" and first and not loading and not painting then
-			write("swaybg-submitted", now)
-			write("render-image-load", decode)
-			write("render-cairo-paint", paint)
-			write("render-other-preparation", math.max(0, now - first - decode - paint))
-			write("render-batch-cpu", cpu - cpu_start)
-			break
-		end
-	end
-	trace:close()
-end
 local function collect(run)
 	local start = tonumber(read(run .. "/compositor-start"))
 	local boot = read("/proc/sys/kernel/random/boot_id")
@@ -169,7 +129,6 @@ local function collect(run)
 			end
 		end
 		collect_backend(dir .. "/hyprland.log", write)
-		collect_wallpaper(dir .. "/swaybg-timing", write)
 		local decision = read(dir .. "/wallpaper-startup")
 		if decision then
 			local file = io.open(run .. "/wallpaper-startup", "w")
@@ -197,14 +156,6 @@ local phases = {
 	{ "Callback to workspace routing", "compositor-start", "workspace-routed" },
 	{ "Workspace routing", "routing-start", "workspace-routed" },
 	{ "Callback to wallpaper layer", "compositor-start", "wallpaper-mapped" },
-	{ "Callback to direct swaybg dispatch", "compositor-start", "swaybg-direct" },
-	{ "Direct swaybg dispatch to Wayland connect", "swaybg-direct", "swaybg-connect" },
-	{ "Callback to wallpaper launcher", "compositor-start", "swaybg-launcher" },
-	{ "Wallpaper launcher to exec", "swaybg-launcher", "swaybg-exec" },
-	{ "swaybg exec to Wayland connect", "swaybg-exec", "swaybg-connect" },
-	{ "swaybg connect to first image", "swaybg-connect", "swaybg-load" },
-	{ "swaybg image batch wall time", "swaybg-load", "swaybg-submitted" },
-	{ "swaybg submission to layer", "swaybg-submitted", "wallpaper-mapped" },
 	{ "Callback to AGS launcher", "compositor-start", "ags-start" },
 	{ "AGS checks and startup lock", "ags-start", "ags-artifact-start" },
 	{ "AGS artifact preparation", "ags-artifact-start", "ags-artifact-end" },
@@ -270,10 +221,7 @@ local function report(campaign, timeout)
 			local wall = name:match("^config%-wall%.(.+)")
 			local cpu = name:match("^config%-(.+)")
 			local backend = name:match("^backend%-(.+)")
-			local render = name:match("^render%-(.+)")
-			if render then
-				sample("swaybg: " .. render, values[name] * 1000)
-			elseif backend then
+			if backend then
 				sample("Aquamarine: " .. backend, values[name] * 1000)
 			elseif component then
 				sample("AGS init: " .. component, values[name] / 1000)

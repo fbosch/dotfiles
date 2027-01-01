@@ -62,28 +62,6 @@ function recorder.desktop()
 	return mode() == "desktop"
 end
 
-function recorder.wrap_swaybg(launch)
-	local root = state_root()
-	local current = assert(io.open(root .. "/current", "r"))
-	local campaign = current:read("*l")
-	current:close()
-	if not campaign or not campaign:match("^%w[%w._-]*$") then
-		return launch
-	end
-	local probe = root .. "/campaigns/" .. campaign .. "/swaybg-timing.so"
-	if not require("lib.fs").exists(probe) then
-		return launch
-	end
-	local path = require("runtime.lib.hypr-ipc").instance_path("swaybg-timing")
-	local trace = assert(io.open(path, "w"))
-	trace:write("direct ", string.format("%.0f", tonumber(timestamp()) * 1e6), " 0\n")
-	trace:close()
-	local preload = os.getenv("LD_PRELOAD")
-	if preload and preload ~= "" then
-		probe = probe .. ":" .. preload
-	end
-	return "env " .. quote("SWAYBG_STARTUP_TRACE=" .. path) .. " " .. quote("LD_PRELOAD=" .. probe) .. " " .. launch
-end
 -- Keep startup instrumentation synchronous in memory, then export once on start.
 -- /proc/uptime has 10 ms resolution; os.clock measures process CPU, not wall time.
 local function measure(name, callback, ...)

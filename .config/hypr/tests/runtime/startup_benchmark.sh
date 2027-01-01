@@ -163,38 +163,14 @@ DEBUG @ 01:56:00.250000000 from aquamarine ]: backend: poll fd 13 for implementa
 DEBUG @ 01:56:03.250000000 from aquamarine ]: backend: poll fd 14 for session
 LOG
 printf 'decision=prepared saved=[DP-2,HDMI-A-2] current=[DP-2]\n' >"$fixture/hypr/session/wallpaper-startup"
-cat >"$fixture/hypr/session/swaybg-timing" <<'TRACE'
-launcher 10010000 0
-exec 10050000 0
-connect 10060000 12000
-load 10070000 15000
-loaded 10100000 32000
-paint 10110000 37000
-painted 10120000 42000
-load 10130000 44000
-loaded 10150000 51000
-paint 10160000 60000
-painted 10180000 69000
-submitted 10190000 70000
-TRACE
 printf '10.250000000\n' >"$fixture/run-1/wallpaper-mapped"
 XDG_RUNTIME_DIR="$fixture" luajit "$hypr_dir/benchmarks/desktop-timing.lua" collect "$fixture/run-1"
 backend_report="$(luajit "$hypr_dir/benchmarks/desktop-timing.lua" report "$fixture" 120)"
 grep -Fq 'Aquamarine: create-to-start: 200.00' <<<"$backend_report"
 grep -Fq 'Aquamarine: start-to-first-modeset: 300.00' <<<"$backend_report"
 grep -Fq 'Aquamarine: first-modeset-to-poll: 150.00' <<<"$backend_report"
-grep -Fq 'Wallpaper launcher to exec: 40.00' <<<"$backend_report"
+grep -Fq 'Callback to wallpaper layer: 250.00' <<<"$backend_report"
 grep -Fq 'run-1: wallpaper decision=prepared saved=[DP-2,HDMI-A-2] current=[DP-2]' <<<"$backend_report"
-grep -Fq 'swaybg image batch wall time: 120.00' <<<"$backend_report"
-grep -Fq 'swaybg: batch-cpu: 55.00' <<<"$backend_report"
-grep -Fq 'swaybg: image-load: 50.00' <<<"$backend_report"
-grep -Fq 'swaybg: cairo-paint: 30.00' <<<"$backend_report"
-grep -Fq 'swaybg submission to layer: 60.00' <<<"$backend_report"
-printf 'direct 10010000 0\nconnect 10060000 12000\n' >"$fixture/hypr/session/swaybg-timing"
-XDG_RUNTIME_DIR="$fixture" luajit "$hypr_dir/benchmarks/desktop-timing.lua" collect "$fixture/run-1"
-direct_report="$(luajit "$hypr_dir/benchmarks/desktop-timing.lua" report "$fixture" 120)"
-grep -Fq 'Callback to direct swaybg dispatch: 10.00' <<<"$direct_report"
-grep -Fq 'Direct swaybg dispatch to Wayland connect: 50.00' <<<"$direct_report"
 run_recorder arm desktop
 run_recorder begin bad-login 10.000000000
 run_recorder mark bad-login routing-failed 10.100000000

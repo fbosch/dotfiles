@@ -74,9 +74,6 @@ if desktop_timing then
 end
 
 local wallpaper_command = "bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts"
-if desktop_timing then
-	wallpaper_command = wallpaper_command .. " --benchmark"
-end
 local commands = {
 	-- Start the demand owner early; it does not launch Waybar until requested.
 	session(waybar_monitor),
@@ -102,16 +99,7 @@ local function start_wallpaper()
 	local ok, prepared = pcall(function()
 		return require("lib.wallpaper").startup()
 	end)
-	local launch = wallpaper_command
-	if ok and prepared then
-		launch = prepared
-		if desktop_timing then
-			local traced, wrapped = pcall(startup_benchmark.wrap_swaybg, prepared)
-			if traced and wrapped then
-				launch = wrapped
-			end
-		end
-	end
+	local launch = ok and prepared or wallpaper_command
 	-- Let the wallpaper start before the graphical target but stop it on logout.
 	hl.exec_cmd(
 		"systemd-run --user --scope --slice=session.slice"

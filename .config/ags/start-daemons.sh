@@ -24,10 +24,6 @@ source "$AGS_CONFIG_DIR/scripts/runtime-artifacts.sh"
 # to be present in the profile that provides this directory.
 SYSTEM_GI_TYPELIB_PATH="/run/current-system/sw/lib/girepository-1.0"
 
-# Startup behavior
-WAIT_FOR_HYPRLAND=true           # Wait for Hyprland to be ready before starting
-HYPRLAND_TIMEOUT=4               # Max time to wait for first Hyprland event (seconds)
-
 # ============================================================================
 # Helper Functions
 # ============================================================================
@@ -88,34 +84,6 @@ release_start_lock() {
     exec {fd}>&-
 }
 
-# Wait for Hyprland to be ready by listening for first event
-wait_for_hyprland() {
-    if [[ "$WAIT_FOR_HYPRLAND" != "true" ]]; then
-        log "${BLUE}ℹ${NC} Hyprland wait disabled, starting immediately"
-        return 0
-    fi
-
-    local socket="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
-    
-    # Check if socket exists
-    if [[ ! -S "$socket" ]]; then
-        log "${YELLOW}⚠${NC} Hyprland socket not found, starting immediately"
-        return 0
-    fi
-    
-    log "${BLUE}⏳${NC} Waiting for Hyprland to be ready..."
-    
-    # Listen for first event with timeout
-    # Any event means Hyprland is initialized and ready
-    if timeout "$HYPRLAND_TIMEOUT" socat -u "UNIX-CONNECT:$socket" - 2>/dev/null | head -n 1 >/dev/null; then
-        log "${GREEN}✓${NC} Hyprland ready, starting daemons..."
-        return 0
-    else
-        log "${YELLOW}⚠${NC} Timeout waiting for Hyprland, starting anyway..."
-        return 0
-    fi
-}
-
 # ============================================================================
 # Main Function
 # ============================================================================
@@ -133,12 +101,10 @@ main() {
     log "${GREEN}AGS Bundled Startup${NC}"
     log "════════════════════════════════════════"
     
-    # Wait for Hyprland to be ready (listen for first event)
     if [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]]; then
         read -r HYPR_AGS_START _ </proc/uptime
         export HYPR_AGS_START
     fi
-    wait_for_hyprland
 
     # Start the AGS process. Utility modules remain unloaded until requested.
     log "${BLUE}🚀${NC} Starting bundled AGS..."

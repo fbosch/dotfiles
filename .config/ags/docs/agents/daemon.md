@@ -8,10 +8,10 @@ windows load on demand through the utility manager.
 
 ## Boot process
 
-1. Hyprland starts and runs `~/.config/ags/start-daemons.sh`
-2. Script waits for Hyprland to be ready
-3. Launches `ags run config-bundled.tsx`
-4. Shell components initialize in one process
+1. Hyprland's start callback launches `~/.config/ags/start-daemons.sh`.
+2. The script takes the startup lock and checks whether `ags-bundled` is running.
+3. It prepares a private session generation and starts the bundled host.
+4. Shell components initialize in one process.
 5. `services/utility-manager.ts` imports a utility component when it is first
    requested
 
@@ -21,24 +21,17 @@ Purpose: manage the bundled AGS process lifecycle.
 
 Features:
 
-- Waits for Hyprland to be ready before starting
+- Starts on the compositor callback without waiting for another socket event
 - Checks if bundled process is already running
 - Provides colored console output and logging
-- Logs to `/tmp/ags-daemons.log` for debugging
+- Logs to `$XDG_RUNTIME_DIR/ags-daemons.log` for debugging
 
 Usage:
 
 ```bash
 ~/.config/hypr/runtime/session/app.sh session ~/.config/ags/start-daemons.sh
-cat /tmp/ags-daemons.log
+cat "$XDG_RUNTIME_DIR/ags-daemons.log"
 ags list
-```
-
-Configuration (top of `start-daemons.sh`):
-
-```bash
-WAIT_FOR_HYPRLAND=true
-HYPRLAND_TIMEOUT=4
 ```
 
 ## Communication Pattern

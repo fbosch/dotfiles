@@ -184,12 +184,6 @@ arm() {
   local campaign
   campaign="$(date -u +%Y%m%dT%H%M%S.%NZ)-$(boot_id)"
   mkdir -p "$state_root/campaigns/$campaign/sessions"
-  # Build once outside the login path. Hosts without a compiler still record layer timing.
-  if [[ "$mode" == desktop && -z "${HYPR_STARTUP_BENCHMARK_STATE_DIR:-}" ]] && command -v cc >/dev/null; then
-    cc -O2 -shared -fPIC "$(dirname "$desktop_helper")/swaybg-timing.c" \
-      -o "$state_root/campaigns/$campaign/swaybg-timing.so" -ldl ||
-      printf 'Could not build optional swaybg timing probe\n' >&2
-  fi
   printf '%s\n' "$campaign" >"$state_root/current"
   {
     printf 'target_runs=%s\n' "$target_runs"
