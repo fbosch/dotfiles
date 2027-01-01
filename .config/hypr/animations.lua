@@ -22,6 +22,7 @@ function M.restore_windows_move()
 end
 
 hl.animation({ leaf = "global", enabled = true, speed = 10, spring = "window" })
+hl.animation({ leaf = "monitorAdded", enabled = false })
 hl.animation({ leaf = "border", enabled = true, speed = 1.75, spring = "windowQuick" })
 hl.animation({ leaf = "windows", enabled = true, speed = 4.79, spring = "window" })
 M.restore_windows_move()
