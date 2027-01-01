@@ -228,9 +228,10 @@ local function record_visibility_intent(visible, requires_launch)
 end
 
 local function start_launch_worker()
-	local launch = "uwsm-app -s s -t service -u "
-		.. command.arg("app-Hyprland-waybar-demand-" .. os.getenv("HYPRLAND_INSTANCE_SIGNATURE") .. ".service")
-		.. " -S both -- waybar"
+	local unit = command.arg("app-Hyprland-waybar-demand-" .. os.getenv("HYPRLAND_INSTANCE_SIGNATURE") .. ".service")
+	local launch = "systemd-run --user --quiet --collect --service-type=exec --slice=session.slice --unit="
+		.. unit
+		.. " --property=PartOf=graphical-session.target --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE -- waybar"
 	local worker, err = workers.start("launch", function()
 		pcall(function()
 			require("benchmarks.startup-recorder").mark_waybar_request()

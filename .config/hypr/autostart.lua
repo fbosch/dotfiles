@@ -6,16 +6,14 @@ local startup_benchmark_ok, startup_benchmark = pcall(require, "benchmarks.start
 local system = require("lib.system")
 local host = system.hostname()
 
-local function uwsm(scope, command)
-	return "uwsm-app -s " .. scope .. " -- " .. command
-end
+local app = "~/.config/hypr/runtime/session/app.sh "
 
 local function session(command)
-	return uwsm("s", command)
+	return app .. "session " .. command
 end
 
 local function background(command)
-	return uwsm("b", command)
+	return app .. "background " .. command
 end
 
 local function benchmark_is_armed()
@@ -91,7 +89,9 @@ local commands = {
 	background(paths.runtime_script("gaming/gamescope-clipboard-sync.sh")),
 	host ~= "rvn-pc" and session(wallpaper_command),
 	-- Keep Hyprland's layer blur until SwayNC can request GTK blur regions for toasts.
-	"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css",
+	session(
+		"env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css"
+	),
 	session(ags_command),
 	background(paths.runtime_script("desktop/night-light.sh") .. " daemon"),
 	ready_command,
@@ -112,12 +112,10 @@ local function start_wallpaper()
 			end
 		end
 	end
-	-- session-graphical.slice waits for graphical-session.target. Start in
-	-- its parent instead and retain explicit logout and shutdown handling.
+	-- Let the wallpaper start before the graphical target but stop it on logout.
 	hl.exec_cmd(
 		"systemd-run --user --scope --slice=session.slice"
 			.. " --property=PartOf=graphical-session.target"
-			.. " --property=Conflicts=wayland-session-shutdown.target --property=Before=wayland-session-shutdown.target"
 			.. " --quiet --collect --same-dir -- "
 			.. launch
 	)
@@ -143,8 +141,6 @@ hl.on("hyprland.start", function()
 	if not claim_autostart() then
 		return
 	end
-	-- Systemd-managed Hyprland no longer exports its display environment automatically.
-	hl.exec_cmd("uwsm finalize")
 	if benchmark_armed then
 		record_benchmark(startup_benchmark.begin)
 	end

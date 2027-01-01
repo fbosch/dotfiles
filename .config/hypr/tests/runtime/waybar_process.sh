@@ -138,13 +138,13 @@ def replace_unit(active, stop_status):
             """,
         )
         write_executable(
-            bin_dir / "uwsm-app",
+            bin_dir / "systemd-run",
             """\
             #!/usr/bin/env python3
             import os
             import sys
             with open(os.environ["WAYBAR_REPLACE_LOG"], "a") as handle:
-                handle.write("uwsm-app " + " ".join(sys.argv[1:]) + "\\n")
+                handle.write("systemd-run " + " ".join(sys.argv[1:]) + "\\n")
             """,
         )
         environment = {
@@ -157,7 +157,7 @@ def replace_unit(active, stop_status):
             "WAYBAR_REPLACE_STOP_STATUS": str(stop_status),
         }
         result = subprocess.run(
-            [helper, "replace-unit", f"uwsm-app -s s -t service -u app-Hyprland-waybar-demand-{signature}.service -S both -- waybar"],
+            [helper, "replace-unit", launch],
             env=environment,
             capture_output=True,
             text=True,
@@ -169,12 +169,13 @@ def replace_unit(active, stop_status):
 
 
 unit = f"app-Hyprland-waybar-demand-{signature}.service"
+launch = f"systemd-run --user --quiet --collect --service-type=exec --slice=session.slice --unit={unit} --property=PartOf=graphical-session.target --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE -- waybar"
 running, running_commands, running_timeouts = replace_unit(active=0, stop_status=0)
 assert running.returncode == 0, running.stderr
 assert running_commands == [
     f"systemctl --user is-active --quiet {unit}",
     f"systemctl --user stop {unit}",
-    f"uwsm-app -s s -t service -u {unit} -S both -- waybar",
+    launch,
 ]
 assert len(running_timeouts) == 1, "replace-unit must use one aggregate timeout"
 assert running_timeouts[0][:5] == ["--foreground", "--kill-after=1", "5s", "sh", "-c"]
@@ -184,7 +185,7 @@ inactive, inactive_commands, inactive_timeouts = replace_unit(active=1, stop_sta
 assert inactive.returncode == 0, inactive.stderr
 assert inactive_commands == [
     f"systemctl --user is-active --quiet {unit}",
-    f"uwsm-app -s s -t service -u {unit} -S both -- waybar",
+    launch,
 ]
 assert len(inactive_timeouts) == 1
 

@@ -269,7 +269,7 @@ async function replaceRenderer(
 				"--collect",
 				"--quiet",
 				"--service-type=exec",
-				"--slice=session-graphical.slice",
+				"--slice=session.slice",
 				`--unit=${unit}`,
 				"--property=PartOf=graphical-session.target",
 				"--setenv=WAYLAND_DISPLAY",

@@ -146,8 +146,6 @@ local function collect(run)
 		"login",
 		"loginctl show-session " .. quote(login and login ~= "" and login or "auto") .. " -p TimestampMonotonic"
 	)
-	unit("uwsm", "wayland-wm-env@hyprland.desktop.service")
-	unit("hyprland", "wayland-wm@hyprland.desktop.service")
 	local runtime = os.getenv("XDG_RUNTIME_DIR")
 	if runtime and session:match("^[%w_-]+$") then
 		local dir = runtime .. "/hypr/" .. session
@@ -189,13 +187,12 @@ end
 
 local phases = {
 	{ "Login to desktop ready", "login", "ready" },
-	{ "Login to UWSM environment", "login", "uwsm" },
-	{ "UWSM environment to launch", "uwsm", "hyprland" },
-	{ "Hyprland launch to start callback", "hyprland", "compositor-start" },
-	{ "UWSM service to compositor process", "hyprland", "compositor-process" },
+	{ "Login to wallpaper layer", "login", "wallpaper-mapped" },
+	{ "Login to compositor process", "login", "compositor-process" },
+	{ "Login to start callback", "login", "compositor-start" },
 	{ "Compositor process to start callback", "compositor-process", "compositor-start" },
 	{ "Lua entrypoint wall time", "config-begin", "config-end" },
-	{ "Launch to graphical target", "hyprland", "graphical" },
+	{ "Login to graphical target", "login", "graphical" },
 	{ "Callback to desktop ready", "compositor-start", "ready" },
 	{ "Callback to workspace routing", "compositor-start", "workspace-routed" },
 	{ "Workspace routing", "routing-start", "workspace-routed" },
@@ -222,7 +219,7 @@ local phases = {
 
 local function report(campaign, timeout)
 	local totals, labels = {}, {}
-	local function add(label, value)
+	local function sample(label, value)
 		if not totals[label] then
 			table.insert(labels, label)
 			totals[label] = {}
@@ -260,7 +257,7 @@ local function report(campaign, timeout)
 		for _, phase in ipairs(phases) do
 			local a, b = values[phase[2]], values[phase[3]]
 			if a and b and b >= a and b - a <= timeout then
-				add(phase[1], (b - a) * 1000)
+				sample(phase[1], (b - a) * 1000)
 			end
 		end
 		local keys = {}
@@ -275,15 +272,15 @@ local function report(campaign, timeout)
 			local backend = name:match("^backend%-(.+)")
 			local render = name:match("^render%-(.+)")
 			if render then
-				add("swaybg: " .. render, values[name] * 1000)
+				sample("swaybg: " .. render, values[name] * 1000)
 			elseif backend then
-				add("Aquamarine: " .. backend, values[name] * 1000)
+				sample("Aquamarine: " .. backend, values[name] * 1000)
 			elseif component then
-				add("AGS init: " .. component, values[name] / 1000)
+				sample("AGS init: " .. component, values[name] / 1000)
 			elseif wall then
-				add("Lua wall: " .. wall, values[name])
+				sample("Lua wall: " .. wall, values[name])
 			elseif cpu and cpu ~= "begin" and cpu ~= "end" then
-				add("Lua CPU: " .. cpu, values[name])
+				sample("Lua CPU: " .. cpu, values[name])
 			end
 		end
 	end

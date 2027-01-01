@@ -29,14 +29,14 @@ not create another special case.
 - Keep policy and client exceptions in their declarative source modules.
   Daemons consume the policy; they do not copy exceptions locally.
 
-## Startup And UWSM
+## Session startup
 
 - Register every persistent custom daemon in `autostart.lua`. It is the
   authoritative full startup registry.
-- Run the managed daemon in the foreground through UWSM. The daemon must not self-background.
-- Use `uwsm-app -s b` for ordinary compositor-adjacent background workers.
-- Reserve `uwsm-app -s s` for top-level user-session UI services and their
-  direct coordinators. Document an exception at its autostart entry.
+- Keep each daemon in the foreground. Use `background(...)` in `autostart.lua`
+  for compositor-adjacent workers and `session(...)` for session UI services
+  and their direct coordinators. Both use `runtime/session/app.sh` to create
+  systemd scopes that stop at graphical logout.
 - A shell launcher should `exec` its long-lived implementation after it has
   established required lock or scheduler state.
 - An internal worker may run in the background only when its owning daemon
@@ -190,7 +190,7 @@ runtime and a graphical session.
 
 1. Confirm that the behavior must be persistent rather than a one-shot helper.
 2. Place the feature under the appropriate `runtime/<area>/` path.
-3. Add one foreground UWSM startup entry in `autostart.lua` and choose its scope.
+3. Add one foreground startup entry in `autostart.lua` and choose its scope.
 4. Define singleton ownership, stale-owner validation, runtime paths, and
    termination cleanup.
 5. Use shared Hyprland IPC and socket2 events; identify and bound any necessary

@@ -19,6 +19,8 @@ mkdir -p \
   "$home_dir/.config/hypr/runtime/desktop" \
   "$home_dir/.config/hypr/runtime/profiles" \
   "$home_dir/.config/hypr/runtime/windows/daemons"
+mkdir -p "$home_dir/.config/hypr/runtime/session"
+ln -s "$repo_root/runtime/session/app.sh" "$home_dir/.config/hypr/runtime/session/app.sh"
 
 write_stub() {
   local name="$1"
@@ -27,8 +29,8 @@ write_stub() {
     '#!/bin/sh' \
     'printf "%s %s\n" "${0##*/}" "$*" >> "$FIXTURE_LOG"' \
     'if [ "${0##*/}" = "systemctl" ] && [ "$*" = "--user show-environment" ]; then printf "HYPRLAND_INSTANCE_SIGNATURE=%s\n" "${SYSTEMD_HYPRLAND_INSTANCE_SIGNATURE:-fixture}"; fi' \
-    'if [ "${0##*/}" = "uwsm-app" ]; then printf "uwsm-env %s\n" "${HYPRLAND_INSTANCE_SIGNATURE:-}" >> "$FIXTURE_LOG"; fi' \
-    '[ "${0##*/}" = "uwsm-app" ] && [ "$*" = "-s s -- waybar" ] && : > "$WAYBAR_STARTED_FILE"' \
+    'if [ "${0##*/}" = "systemd-run" ]; then printf "scope-env %s\n" "${HYPRLAND_INSTANCE_SIGNATURE:-}" >> "$FIXTURE_LOG"; fi' \
+    'case "$*" in *" -- waybar") : > "$WAYBAR_STARTED_FILE" ;; esac' \
     'exit 0' > "$bin_dir/$name"
   chmod +x "$bin_dir/$name"
 }
@@ -36,7 +38,7 @@ write_stub() {
 write_stub hyprctl
 write_stub systemctl
 write_stub pkill
-write_stub uwsm-app
+write_stub systemd-run
 write_stub swaync-client
 write_stub notify-send
 write_stub ps
@@ -104,6 +106,14 @@ wait_for_log_count() {
 
 export HOME="$home_dir"
 export PATH="$bin_dir:$original_path"
+scope="systemd-run --user --scope --quiet --collect --same-dir"
+session="$scope --slice=session.slice --property=PartOf=graphical-session.target --"
+background="$scope --slice=background.slice --property=PartOf=graphical-session.target --"
+native_log="$test_dir/native.log"
+for role in background session; do
+  FIXTURE_LOG="$native_log" "$repo_root/runtime/session/app.sh" "$role" example "two words"
+  grep -Fq -- "--slice=$role.slice --property=PartOf=graphical-session.target -- example two words" "$native_log"
+done
 waybar_started_file="$test_dir/waybar-started"
 export WAYBAR_STARTED_FILE="$waybar_started_file"
 
@@ -154,19 +164,19 @@ SYSTEMD_HYPRLAND_INSTANCE_SIGNATURE=current-instance HYPRLAND_INSTANCE_SIGNATURE
   FIXTURE_LOG="$restart_log" "$repo_root/runtime/desktop/restart-daemons.sh"
 # The recovery script intentionally launches replacements in the background.
 # Wait for every launcher stub before assertions or fixture cleanup can race it.
-wait_for_log_count "$restart_log" uwsm-app 12
-assert_contains "$restart_log" "uwsm-app -s s -- bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
+wait_for_log_count "$restart_log" systemd-run 12
+assert_contains "$restart_log" "$session bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
 assert_contains "$restart_log" 'pkill -f gaming-session-watchdog'
 assert_contains "$restart_log" 'pgrep -f gaming-session-watchdog\.(sh|lua)'
-assert_contains "$restart_log" "uwsm-app -s b -- $home_dir/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh"
-assert_contains "$restart_log" 'uwsm-env current-instance'
-assert_not_contains "$restart_log" 'uwsm-env stale-instance'
-assert_contains "$restart_log" 'uwsm-app -s s -- atuin daemon start'
-assert_contains "$restart_log" "uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c $home_dir/.config/swaync/config.json -s $home_dir/.config/swaync/style.css"
+assert_contains "$restart_log" "$background $home_dir/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh"
+assert_contains "$restart_log" 'scope-env current-instance'
+assert_not_contains "$restart_log" 'scope-env stale-instance'
+assert_contains "$restart_log" "$session atuin daemon start"
+assert_contains "$restart_log" "$session env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c $home_dir/.config/swaync/config.json -s $home_dir/.config/swaync/style.css"
 assert_not_contains "$restart_log" 'minimized-state-daemon'
 assert_not_contains "$restart_log" 'pkill -f custom-layout-drag-resize'
 assert_not_contains "$restart_log" 'pkill -f gamescope-clipboard-sync'
-assert_not_contains "$restart_log" 'uwsm-app -s s -- waybar'
+assert_not_contains "$restart_log" "$session waybar"
 
 # Parallel waits keep reset below three seconds even when each probe takes a second.
 # shellcheck disable=SC2016
@@ -174,19 +184,18 @@ printf '%s\n' '#!/bin/sh' "$real_sleep 1" 'printf "%s %s\n" "${0##*/}" "$*" >> "
 
 reset_log="$test_dir/reset.log"
 rm -f "$waybar_started_file"
-SECONDS=0
-FIXTURE_LOG="$reset_log" "$repo_root/runtime/desktop/reset-desktop.sh"
-if (( SECONDS > 2 )); then
-  printf 'reset-desktop shutdown waits ran serially (%ss)\n' "$SECONDS" >&2
+# Use an elapsed deadline: Bash SECONDS can round a two-second run up to three.
+if ! FIXTURE_LOG="$reset_log" timeout 3s "$repo_root/runtime/desktop/reset-desktop.sh"; then
+  printf 'reset-desktop failed or exceeded its parallel shutdown budget\n' >&2
   exit 1
 fi
-wait_for_log_count "$reset_log" uwsm-app 5
+wait_for_log_count "$reset_log" systemd-run 5
 wait_for_log_count "$reset_log" swaync-client 2
 assert_contains "$reset_log" 'waybar-process.sh running'
 assert_contains "$reset_log" 'hyprctl reload'
 assert_contains "$reset_log" 'pkill -CONT -f window-capture-daemon'
-assert_contains "$reset_log" "uwsm-app -s s -- bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
-assert_not_contains "$reset_log" 'uwsm-app -s s -- waybar'
+assert_contains "$reset_log" "$session bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
+assert_not_contains "$reset_log" "$session waybar"
 assert_not_contains "$reset_log" 'custom-layout-drag-resize'
 assert_not_contains "$reset_log" 'pkill -f minimized-state-daemon'
 assert_not_contains "$reset_log" 'pkill -f gaming-session-watchdog'

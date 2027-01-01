@@ -70,14 +70,15 @@ if ! hyprctl reload; then
   printf 'reset-desktop: Hyprland reload failed; continuing\n' >&2
 fi
 
-uwsm-app -s s -- ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
-uwsm-app -s s -- ~/.config/ags/start-daemons.sh &
-uwsm-app -s b -- foot --server &
+app="$HOME/.config/hypr/runtime/session/app.sh"
+"$app" session ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
+"$app" session ~/.config/ags/start-daemons.sh &
+"$app" background foot --server &
 swaync-client -R &
 swaync-client -rs &
 
-uwsm-app -s s -- bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart >/dev/null 2>&1 &
-uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/window-capture/window-capture-daemon.sh &
+"$app" session bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart >/dev/null 2>&1 &
+"$app" background ~/.config/hypr/runtime/windows/daemons/window-capture/window-capture-daemon.sh &
 
 sleep 1
 

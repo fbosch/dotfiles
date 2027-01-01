@@ -2,7 +2,7 @@ local script_path = debug.getinfo(1, "S").source:sub(2)
 local config_dir = script_path:match("^(.*)/tests/autostart_spec%.lua$") or ".config/hypr"
 
 describe("session autostart", function()
-	it("finalizes UWSM before launching session applications", function()
+	it("starts the wallpaper first and scopes desktop workers to the session", function()
 		local modules = {
 			["lib.wallpaper"] = { startup = function() end },
 			["lib.command"] = {
@@ -47,20 +47,16 @@ describe("session autostart", function()
 		}, { __index = _G })
 		assert(loadfile(config_dir .. "/autostart.lua", "t", env))()
 		events["hyprland.start"]()
-		assert.are.equal("uwsm finalize", commands[1])
-		local wallpaper = commands[2]
+		local wallpaper = commands[1]
 		assert.matches("^systemd%-run %-%-user %-%-scope ", wallpaper)
 		assert.is_truthy(wallpaper:find("--slice=session.slice", 1, true))
 		assert.is_nil(wallpaper:find("--property=After=graphical-session.target", 1, true))
-		assert.is_truthy(wallpaper:find("--property=Conflicts=wayland-session-shutdown.target", 1, true))
-		assert.is_truthy(wallpaper:find("--property=Before=wayland-session-shutdown.target", 1, true))
 		assert.is_truthy(wallpaper:find("--property=PartOf=graphical-session.target", 1, true))
 		assert.matches(" %-%- bun .*/restore%-wallpaper%.ts$", wallpaper)
-		for i = 3, #commands do
+		for i = 2, #commands do
 			assert.is_nil(commands[i]:find("restore-wallpaper.ts", 1, true))
 		end
-		local swaync_launcher =
-			"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync "
+		local swaync_launcher = "app.sh session env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync "
 		assert(table.concat(commands, "\n"):find(swaync_launcher, 1, true), "missing SwayNC blur workaround")
 
 		modules["lib.wallpaper"].startup = function()
@@ -68,6 +64,7 @@ describe("session autostart", function()
 		end
 		commands = {}
 		events["hyprland.start"]()
-		assert.matches(" %-%- /run/current%-system/sw/bin/swaybg %-o DP%-2$", commands[2])
+		assert.matches(" %-%- /run/current%-system/sw/bin/swaybg %-o DP%-2$", commands[1])
+		assert.is_truthy(table.concat(commands, "\n"):find("app.sh session ~/.config/ags/start-daemons.sh", 1, true))
 	end)
 end)

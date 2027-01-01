@@ -14,7 +14,7 @@ ags-bundle:
 [group('ags')]
 ags-refresh: ags-bundle
     ags quit --instance ags-bundled
-    uwsm-app -s s -- "$HOME/.config/ags/start-daemons.sh"
+    "$HOME/.config/hypr/runtime/session/app.sh" session "$HOME/.config/ags/start-daemons.sh"
 
 # Regenerate AGS type definitions.
 [group('ags')]

@@ -1,7 +1,7 @@
 function ctrl_h_herdr --description 'Launch herdr'
     switch (uname)
         case Linux
-            # Keep the server and its panes outside UWSM's graphical cgroup.
+            # Keep the server and its panes alive across graphical sessions.
             if type -q systemd-run; and not command herdr status server >/dev/null 2>&1
                 set -l herdr_bin (command -s herdr)
                 set -l run_args --unit=herdr-server.service --collect --same-dir --quiet
@@ -21,7 +21,7 @@ function ctrl_h_herdr --description 'Launch herdr'
                 end
 
                 if test $status -ne 0
-                    printf 'Failed to start the Herdr server outside UWSM.\n' >&2
+                    printf 'Failed to start the persistent Herdr server.\n' >&2
                     return 1
                 end
 

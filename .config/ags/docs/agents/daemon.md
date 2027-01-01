@@ -29,8 +29,7 @@ Features:
 Usage:
 
 ```bash
-exec-once = uwsm-app -- ~/.config/ags/start-daemons.sh
-~/.config/ags/start-daemons.sh
+~/.config/hypr/runtime/session/app.sh session ~/.config/ags/start-daemons.sh
 cat /tmp/ags-daemons.log
 ags list
 ```

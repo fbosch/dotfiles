@@ -11,9 +11,7 @@ if test "$HERDR_ENV" = 1; and not set -q PI_PROGRAM_STATUS
 end
 
 function hyprstart
-    # Launch Hyprland with UWSM for proper systemd integration and watchdog notifications
-    # The -F flag (finalize) enables watchdog support, preventing TXT_KEY_NOTIF_NO_WATCHDOG warnings
-    exec uwsm start -F hyprland.desktop
+    exec start-hyprland --no-nixgl
 end
 
 # Keep OS detection per-shell. Universal variables are shared across hosts and can

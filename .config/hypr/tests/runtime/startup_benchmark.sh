@@ -136,7 +136,6 @@ run_recorder mark desktop-3 ags-component-host-main-complete 33.000000000
 run_recorder mark desktop-3 startup-actions-done 35.100000000
 run_recorder mark desktop-3 waybar-layer-mapped 999.000000000
 printf '9.0\n' >"$campaign/run-1/login"
-printf '9.1\n' >"$campaign/run-1/hyprland"
 printf '9.3\n' >"$campaign/run-1/compositor-process"
 report="$(run_recorder report)"
 grep -Fq 'Callback to desktop ready: 2000.00 [1000.00, 3000.00] (n=3)' <<<"$report"
@@ -145,7 +144,8 @@ grep -Fq 'Lua CPU: plugins: 1.50' <<<"$report"
 grep -Fq 'AGS init: clock: 1.25' <<<"$report"
 grep -Fq 'Routing to sound script end: 5000.00' <<<"$report"
 grep -Fq 'AGS artifact preparation: 300.00' <<<"$report"
-grep -Fq 'UWSM service to compositor process: 200.00' <<<"$report"
+grep -Fq 'Login to compositor process: 300.00' <<<"$report"
+grep -Fq 'Login to start callback: 1000.00' <<<"$report"
 grep -Fq 'Compositor process to start callback: 700.00' <<<"$report"
 
 # Collect the first backend setup only, not subsequent display changes.
@@ -245,14 +245,13 @@ assert(repeated_count == command_count)
 events["layer.opened"]({ namespace = "waybar" })
 events["layer.closed"]({ namespace = "waybar" })
 LUA
-[[ "$(head -n 1 "$commands_file")" == "uwsm finalize" ]]
-[[ "$(sed -n '2p' "$commands_file")" == *"startup-recorder.sh' 'begin' 'login-lua'"* ]]
+[[ "$(head -n 1 "$commands_file")" == *"startup-recorder.sh' 'begin' 'login-lua'"* ]]
 grep -Fq "startup-recorder.sh' 'mark' 'login-lua' 'waybar-layer-mapped'" "$commands_file"
-grep -Fq "uwsm-app -s s -- env HYPR_STARTUP_BENCHMARK_SESSION='login-lua' ~/.config/ags/start-daemons.sh" "$commands_file"
+grep -Fq "/runtime/session/app.sh session env HYPR_STARTUP_BENCHMARK_SESSION='login-lua' ~/.config/ags/start-daemons.sh" "$commands_file"
 grep -Fq 'runtime/desktop/waybar-monitor.sh' "$commands_file"
 grep -Fq "waybar-monitor.sh' 'layer-opened'" "$commands_file"
 grep -Fq "waybar-monitor.sh' 'layer-closed'" "$commands_file"
-if grep -Fq 'uwsm-app -s s -- waybar' "$commands_file"; then
+if grep -Fq '/runtime/session/app.sh session waybar' "$commands_file"; then
   exit 1
 fi
 
@@ -281,9 +280,9 @@ LUA
 if grep -Fq 'startup-recorder.sh' "$unarmed_commands"; then
   exit 1
 fi
-grep -Fq 'uwsm-app -s s -- ~/.config/ags/start-daemons.sh' "$unarmed_commands"
+grep -Fq '/runtime/session/app.sh session ~/.config/ags/start-daemons.sh' "$unarmed_commands"
 grep -Fq 'runtime/desktop/waybar-monitor.sh' "$unarmed_commands"
-if grep -Fq 'uwsm-app -s s -- waybar' "$unarmed_commands"; then
+if grep -Fq '/runtime/session/app.sh session waybar' "$unarmed_commands"; then
   exit 1
 fi
 
@@ -312,7 +311,7 @@ assert(type(events["layer.opened"]) == "function")
 assert(type(events["layer.closed"]) == "function")
 events["hyprland.start"]()
 LUA
-grep -Fq 'uwsm-app -s s -- ~/.config/ags/start-daemons.sh' "$faulty_load_commands"
+grep -Fq '/runtime/session/app.sh session ~/.config/ags/start-daemons.sh' "$faulty_load_commands"
 if grep -Fq 'startup-recorder.sh' "$faulty_load_commands"; then
   exit 1
 fi
@@ -347,7 +346,7 @@ require("autostart")
 events["hyprland.start"]()
 events["layer.opened"]({ namespace = "waybar" })
 LUA
-grep -Fq 'uwsm-app -s s -- ~/.config/ags/start-daemons.sh' "$faulty_callback_commands"
+grep -Fq '/runtime/session/app.sh session ~/.config/ags/start-daemons.sh' "$faulty_callback_commands"
 if grep -Fq 'startup-recorder.sh' "$faulty_callback_commands"; then
   exit 1
 fi

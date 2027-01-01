@@ -176,15 +176,16 @@ wait_for_window_capture_shutdown
 wait_for_night_light_shutdown
 wait_for_gaming_watchdog_shutdown
 
-uwsm-app -s b -- hypridle &
-uwsm-app -s s -- atuin daemon start &
-uwsm-app -s b -- foot --server &
-uwsm-app -s b -- swayosd-server &
-uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/window-capture/window-capture-daemon.sh &
-uwsm-app -s b -- ~/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh &
-uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/picture-in-picture.sh &
-uwsm-app -s b -- ~/.config/hypr/runtime/desktop/night-light.sh daemon &
-uwsm-app -s s -- ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
-uwsm-app -s s -- bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart &
-uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css &
-uwsm-app -s s -- ~/.config/ags/start-daemons.sh &
+app="$HOME/.config/hypr/runtime/session/app.sh"
+"$app" background hypridle &
+"$app" session atuin daemon start &
+"$app" background foot --server &
+"$app" background swayosd-server &
+"$app" background ~/.config/hypr/runtime/windows/daemons/window-capture/window-capture-daemon.sh &
+"$app" background ~/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh &
+"$app" background ~/.config/hypr/runtime/windows/daemons/picture-in-picture.sh &
+"$app" background ~/.config/hypr/runtime/desktop/night-light.sh daemon &
+"$app" session ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
+"$app" session bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart &
+"$app" session env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css &
+"$app" session ~/.config/ags/start-daemons.sh &
