@@ -11,6 +11,7 @@
     "start": "bash -c 'source scripts/runtime-artifacts.sh; publish_runtime_artifacts source-host || { printf \"%s\\n\" \"$RUNTIME_ARTIFACT_ERROR\" >&2; exit 1; }; trap cleanup_runtime_artifacts EXIT; ags run config-bundled.tsx'",
     "dev": "bash -c 'source scripts/runtime-artifacts.sh; publish_runtime_artifacts source-host || { printf \"%s\\n\" \"$RUNTIME_ARTIFACT_ERROR\" >&2; exit 1; }; trap cleanup_runtime_artifacts EXIT; ags run config-bundled.tsx'",
     "types": "ags types",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "bundle": "bash scripts/runtime-artifacts.sh bundle",
     "inspect": "ags inspect",
     "list": "ags list",
@@ -35,6 +36,7 @@
   "license": "MIT",
   "devDependencies": {
     "@biomejs/biome": "2.5.5",
+    "@types/bun": "1.4.0",
     "fallow": "3.14.0",
     "postcss": "8.5.26",
     "stylelint": "17.14.1",

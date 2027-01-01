@@ -9,6 +9,7 @@
       "@/*": ["./*"]
     },
     "lib": ["ESNext"],
+    "types": [],
     "noEmit": true,
     "skipLibCheck": true,
     "strict": true,

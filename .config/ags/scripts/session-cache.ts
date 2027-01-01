@@ -131,7 +131,11 @@ function sessionModule(wrapper: Buffer) {
   const shebang = payload[0] === 35 && payload[1] === 33;
   const start = shebang ? payload.indexOf(10) + 1 : 0;
   if (shebang && (start === 0 || start === payload.length)) return;
-  return Buffer.concat([header, payload.subarray(start)]);
+  // Only strip esbuild's final inline map, never matching text inside the module.
+  const marker = payload.lastIndexOf("\n//# sourceMappingURL=data:application/json;base64,");
+  const newline = payload.indexOf(10, marker + 1);
+  const trailing = marker >= start && (newline === -1 || newline === payload.length - 1);
+  return Buffer.concat([header, payload.subarray(start, trailing ? marker + 1 : payload.length)]);
 }
 
 function cacheTiming(generation: string, rebuilding: boolean) {

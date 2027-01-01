@@ -446,8 +446,9 @@ test("concurrent first publication serializes through the shared lock", async ()
 test("the first and cached session run the decoded module with AGS's GJS and GTK runtime", async () => {
   const fixture = await createFixture();
   const root = dirname(fixture.configDirectory);
-  const payload = "print('ready');\n";
-  const encoded = btoa("#!/usr/bin/env -S ags run\n" + payload);
+  const map = "//# sourceMappingURL=data:application/json;base64,e30=";
+  const payload = `const example = \`\n${map}\n\`;\nprint('ready');\n`;
+  const encoded = btoa(`#!/usr/bin/env -S ags run\n${payload}${map}\n`);
   const gtk = "/nix/store/0123456789abcdef0123456789abcdef-gtk4-layer-shell-1/lib/libgtk4-layer-shell.so";
   const gjs = "/nix/store/0123456789abcdef0123456789abcdef-gjs-1/bin/gjs";
   const wrapper = [
