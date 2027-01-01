@@ -3,6 +3,9 @@
   "display": "Node 16",
   "include": ["src/**/*"],
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["node"],
     "module": "commonjs",
     "target": "es2020",
     "strict": true,

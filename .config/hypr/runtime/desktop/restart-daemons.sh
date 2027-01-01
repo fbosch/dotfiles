@@ -159,7 +159,6 @@ wait_for_waybar_monitor_shutdown
 "$waybar_process" signal TERM 2>/dev/null || true
 wait_for_waybar_shutdown
 pkill swaync 2>/dev/null || true
-pkill hyprpaper 2>/dev/null || true
 pkill hypridle 2>/dev/null || true
 pkill swayosd-server 2>/dev/null || true
 pkill -f "atuin daemon" 2>/dev/null || true
@@ -186,6 +185,6 @@ uwsm-app -s b -- ~/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/g
 uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/picture-in-picture.sh &
 uwsm-app -s b -- ~/.config/hypr/runtime/desktop/night-light.sh daemon &
 uwsm-app -s s -- ~/.config/hypr/runtime/desktop/waybar-monitor.sh &
-uwsm-app -s s -- hyprpaper &
+uwsm-app -s s -- bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart &
 uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css &
 uwsm-app -s s -- ~/.config/ags/start-daemons.sh &

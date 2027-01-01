@@ -155,6 +155,7 @@ SYSTEMD_HYPRLAND_INSTANCE_SIGNATURE=current-instance HYPRLAND_INSTANCE_SIGNATURE
 # The recovery script intentionally launches replacements in the background.
 # Wait for every launcher stub before assertions or fixture cleanup can race it.
 wait_for_log_count "$restart_log" uwsm-app 12
+assert_contains "$restart_log" "uwsm-app -s s -- bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
 assert_contains "$restart_log" 'pkill -f gaming-session-watchdog'
 assert_contains "$restart_log" 'pgrep -f gaming-session-watchdog\.(sh|lua)'
 assert_contains "$restart_log" "uwsm-app -s b -- $home_dir/.config/hypr/runtime/gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh"
@@ -167,13 +168,9 @@ assert_not_contains "$restart_log" 'pkill -f custom-layout-drag-resize'
 assert_not_contains "$restart_log" 'pkill -f gamescope-clipboard-sync'
 assert_not_contains "$restart_log" 'uwsm-app -s s -- waybar'
 
-# Make every normal shutdown probe take one second. The hyprpaper probe reports
-# a zombie; it must be ignored. Parallel waits keep reset below three seconds;
-# serial waits would take at least six seconds.
+# Parallel waits keep reset below three seconds even when each probe takes a second.
 # shellcheck disable=SC2016
-printf '%s\n' '#!/bin/sh' 'if [ "$1" = "-x" ] && [ "$2" = "hyprpaper" ]; then printf "4242\n"; fi' "$real_sleep 1" 'printf "%s %s\n" "${0##*/}" "$*" >> "$FIXTURE_LOG"' 'if [ "$1" = "-x" ] && [ "$2" = "hyprpaper" ]; then exit 0; fi' 'if [ "$1" = "-f" ] && [ -e "$WAYBAR_STARTED_FILE" ]; then exit 0; fi' 'exit 1' > "$bin_dir/pgrep"
-# shellcheck disable=SC2016
-printf '%s\n' '#!/bin/sh' 'printf "%s %s\n" "${0##*/}" "$*" >> "$FIXTURE_LOG"' 'printf "Z\n"' 'exit 0' > "$bin_dir/ps"
+printf '%s\n' '#!/bin/sh' "$real_sleep 1" 'printf "%s %s\n" "${0##*/}" "$*" >> "$FIXTURE_LOG"' 'if [ "$1" = "-f" ] && [ -e "$WAYBAR_STARTED_FILE" ]; then exit 0; fi' 'exit 1' > "$bin_dir/pgrep"
 
 reset_log="$test_dir/reset.log"
 rm -f "$waybar_started_file"
@@ -187,10 +184,8 @@ wait_for_log_count "$reset_log" uwsm-app 5
 wait_for_log_count "$reset_log" swaync-client 2
 assert_contains "$reset_log" 'waybar-process.sh running'
 assert_contains "$reset_log" 'hyprctl reload'
-assert_contains "$reset_log" 'pgrep -x hyprpaper'
-assert_contains "$reset_log" 'ps -o stat= -p 4242'
 assert_contains "$reset_log" 'pkill -CONT -f window-capture-daemon'
-assert_contains "$reset_log" 'uwsm-app -s s -- hyprpaper'
+assert_contains "$reset_log" "uwsm-app -s s -- bun $home_dir/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts --restart"
 assert_not_contains "$reset_log" 'uwsm-app -s s -- waybar'
 assert_not_contains "$reset_log" 'custom-layout-drag-resize'
 assert_not_contains "$reset_log" 'pkill -f minimized-state-daemon'

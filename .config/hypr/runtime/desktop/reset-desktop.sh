@@ -27,20 +27,6 @@ wait_for_shutdown() {
   done
 }
 
-has_live_named_process() {
-  name="$1"
-
-  for pid in $(pgrep -x "$name" 2>/dev/null); do
-    state=$(ps -o stat= -p "$pid" 2>/dev/null || true)
-    case "$state" in
-      *Z*) ;;
-      *) return 0 ;;
-    esac
-  done
-
-  return 1
-}
-
 wait_for_shutdowns() {
   wait_for_shutdown "AGS" pgrep -x gjs &
   ags_pid=$!
@@ -48,14 +34,11 @@ wait_for_shutdowns() {
   foot_pid=$!
   wait_for_shutdown "waybar" has_live_waybar &
   waybar_pid=$!
-  # A zombie cannot own a background layer and must not block recovery.
-  wait_for_shutdown "hyprpaper" has_live_named_process hyprpaper &
-  hyprpaper_pid=$!
   wait_for_shutdown "window capture" pgrep -f "window-capture-daemon\.(sh|lua)" &
   window_capture_pid=$!
 
   status=0
-  for pid in "$ags_pid" "$foot_pid" "$waybar_pid" "$hyprpaper_pid" "$window_capture_pid"; do
+  for pid in "$ags_pid" "$foot_pid" "$waybar_pid" "$window_capture_pid"; do
     if wait "$pid"; then
       continue
     fi
@@ -78,7 +61,6 @@ pkill gjs 2>/dev/null || true
 pkill -f "foot --server" 2>/dev/null || true
 pkill -CONT -f window-capture-daemon 2>/dev/null || true
 pkill -f window-capture-daemon 2>/dev/null || true
-pkill -f hyprpaper 2>/dev/null || true
 
 if ! wait_for_shutdowns; then
   printf 'reset-desktop: continuing after incomplete shutdown\n' >&2
@@ -94,7 +76,7 @@ uwsm-app -s b -- foot --server &
 swaync-client -R &
 swaync-client -rs &
 
-uwsm-app -s s -- hyprpaper >/dev/null 2>&1 &
+uwsm-app -s s -- bun "$HOME/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts" --restart >/dev/null 2>&1 &
 uwsm-app -s b -- ~/.config/hypr/runtime/windows/daemons/window-capture/window-capture-daemon.sh &
 
 sleep 1

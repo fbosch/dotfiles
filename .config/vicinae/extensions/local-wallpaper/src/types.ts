@@ -3,6 +3,7 @@
 export type Preferences = {
 	wallpapersDirectory: string;
 	hyprpaperConfigPath: string;
+	renderer: import("./utils/wallpaper-session").Preference;
 	fileExtensions: string;
 	sortBy: SortOption;
 };
@@ -49,8 +50,6 @@ export type Monitor = {
 	transform: number;
 };
 
-// Fill modes for wallpaper display (supported by hyprpaper)
-// See: https://wiki.hyprland.org/Hypr-Ecosystem/hyprpaper/
 export type FillMode =
 	| "cover" // Fill screen, crop if needed (default)
 	| "contain" // Fit entire image within screen

@@ -75,6 +75,7 @@ if desktop_timing then
 	ready_command = startup_benchmark.wrap_ags_command(ready_command)
 end
 
+local wallpaper_command = "bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts"
 local commands = {
 	-- Start the demand owner early; it does not launch Waybar until requested.
 	session(waybar_monitor),
@@ -85,7 +86,7 @@ local commands = {
 	background(paths.runtime_script("windows/daemons/picture-in-picture.sh")),
 	background(paths.runtime_script("gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh")),
 	background(paths.runtime_script("gaming/gamescope-clipboard-sync.sh")),
-	host ~= "rvn-pc" and session("hyprpaper"),
+	host ~= "rvn-pc" and session(wallpaper_command),
 	-- Keep Hyprland's layer blur until SwayNC can request GTK blur regions for toasts.
 	"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css",
 	session(ags_command),
@@ -95,14 +96,16 @@ local commands = {
 
 if host == "rvn-pc" then
 	table.insert(commands, 1, "xrandr --output DP-2 --primary")
-	-- Queue the wallpaper before uwsm-app's daemon and FIFO are ready. Keep
-	-- the same session ordering and lifetime as UWSM's graphical scopes.
+	-- session-graphical.slice waits for graphical-session.target. Start in
+	-- its parent instead and retain explicit logout and shutdown handling.
 	table.insert(
 		commands,
 		1,
-		"systemd-run --user --scope --slice=session-graphical.slice"
-			.. " --property=After=graphical-session.target --property=PartOf=graphical-session.target"
-			.. " --quiet --collect --same-dir -- hyprpaper"
+		"systemd-run --user --scope --slice=session.slice"
+			.. " --property=PartOf=graphical-session.target"
+			.. " --property=Conflicts=wayland-session-shutdown.target --property=Before=wayland-session-shutdown.target"
+			.. " --quiet --collect --same-dir -- "
+			.. wallpaper_command
 	)
 end
 
@@ -131,7 +134,7 @@ hl.on("hyprland.start", function()
 end)
 
 hl.on("layer.opened", function(layer)
-	if layer and layer.namespace == "hyprpaper" and desktop_timing then
+	if layer and (layer.namespace == "hyprpaper" or layer.namespace == "wallpaper") and desktop_timing then
 		record_benchmark(startup_benchmark.mark_wallpaper)
 	elseif layer and layer.namespace == "waybar" then
 		notify_waybar_monitor("layer-opened")

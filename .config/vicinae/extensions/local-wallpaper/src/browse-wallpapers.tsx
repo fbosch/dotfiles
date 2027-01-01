@@ -148,6 +148,7 @@ export default function BrowseWallpapers() {
 		await setWallpaper(
 			wallpaper.absolutePath,
 			preferences.hyprpaperConfigPath,
+			preferences.renderer,
 			monitor,
 			fillMode,
 		);
@@ -157,6 +158,7 @@ export default function BrowseWallpapers() {
 		await setSpanningWallpaper(
 			wallpaper.absolutePath,
 			preferences.hyprpaperConfigPath,
+			preferences.renderer,
 		);
 	};
 
@@ -212,6 +214,7 @@ export default function BrowseWallpapers() {
 		try {
 			await applyWallpaperCollection(
 				preferences.hyprpaperConfigPath,
+				preferences.renderer,
 				collection.entries,
 			);
 

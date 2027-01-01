@@ -33,6 +33,19 @@
       "placeholder": "~/Pictures/Wallpapers"
     },
     {
+      "name": "renderer",
+      "type": "dropdown",
+      "required": true,
+      "title": "Wallpaper Renderer",
+      "description": "Applies when you set a wallpaper. Automatic keeps the current renderer, then prefers swaybg over Hyprpaper.",
+      "default": "auto",
+      "data": [
+        { "title": "Automatic", "value": "auto" },
+        { "title": "swaybg", "value": "swaybg" },
+        { "title": "Hyprpaper", "value": "hyprpaper" }
+      ]
+    },
+    {
       "name": "hyprpaperConfigPath",
       "type": "textfield",
       "required": false,

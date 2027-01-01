@@ -9,6 +9,9 @@ type ExtensionPreferences = {
   /** Wallpapers Directory - Directory containing your wallpapers (supports ~ for home directory) */
 	"wallpapersDirectory": string;
 
+	/** Wallpaper Renderer - Applies when you set a wallpaper. Automatic keeps the current renderer, then prefers swaybg over Hyprpaper. */
+	"renderer"?: "auto" | "swaybg" | "hyprpaper";
+
 	/** Hyprpaper Config Path - Path to your hyprpaper.conf file */
 	"hyprpaperConfigPath": string;
 

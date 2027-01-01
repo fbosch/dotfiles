@@ -1,6 +1,6 @@
 # Local Wallpaper
 
-Vicinae extension for browsing local wallpapers and applying them through `hyprpaper`.
+Vicinae extension for browsing local wallpapers and applying them through swaybg or Hyprpaper.
 
 ## Command
 
@@ -9,7 +9,7 @@ Vicinae extension for browsing local wallpapers and applying them through `hyprp
 ## Requirements
 
 - Hyprland.
-- `hyprpaper` on `PATH`.
+- `swaybg` or `hyprpaper` on `PATH`, plus Bun for the Hyprland startup helper.
 - A local wallpaper directory with supported image files.
 
 Per-monitor fit modes require hyprpaper v0.8+. Older hyprpaper versions can still set per-monitor wallpapers, but individual monitor fit modes fall back to the default behavior.
@@ -17,7 +17,8 @@ Per-monitor fit modes require hyprpaper v0.8+. Older hyprpaper versions can stil
 ## Preferences
 
 - Wallpapers directory, default `~/Pictures/Wallpapers`.
-- Hyprpaper config path, default `~/.config/hypr/hyprpaper.conf`.
+- Wallpaper Renderer: Automatic keeps the active renderer, then prefers swaybg over Hyprpaper. An explicit choice requires that renderer. Apply a wallpaper or collection to save the choice for future logins.
+- Hyprpaper config path, default `~/.config/hypr/hyprpaper.conf`. Used for initial import and Hyprpaper output.
 - File extensions, default `png,jpg,jpeg,webp,jxl`.
 - Default sort order.
 
@@ -36,14 +37,15 @@ The action panel also exposes monitor and fill-mode choices for applying to all 
 ## How It Applies Wallpapers
 
 - Monitors are read from `hyprctl monitors -j`.
-- The extension writes compatible `hyprpaper.conf` syntax for the detected hyprpaper version.
-- It preserves existing multi-monitor assignments where practical.
-- It restarts or reloads hyprpaper after writing the config.
+- The first launch reads existing assignments from `~/.config/hypr/hyprpaper.conf` if no layout has been saved.
+- Applying a wallpaper saves the selection, cached image paths, monitor assignments and fill modes in `$XDG_STATE_HOME/vicinae/local-wallpaper/layout.json` (default state directory: `~/.local/state`).
+- Hyprland autostart and desktop recovery use `bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts`. Stow the extension sources alongside the Hyprland configuration.
+- Wallhaven’s Download and Apply uses the last saved renderer preference.
 
 ## Troubleshooting
 
 - Wallpapers not listed: check the directory path, file extensions, and Vicinae filesystem access.
-- Wallpaper not applied: check `hyprpaper` is installed and the configured file is writable.
+- Wallpaper not applied: check the selected renderer is installed and the cached image files are readable.
 - Monitor mismatch: compare the selected monitor names with `hyprctl monitors -j`.
 - Fit mode ignored: check `hyprpaper --version`; per-monitor `fit_mode` needs v0.8+.
 

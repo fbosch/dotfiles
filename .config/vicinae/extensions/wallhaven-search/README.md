@@ -1,6 +1,6 @@
 # Wallhaven
 
-Vicinae extension for searching [Wallhaven](https://wallhaven.cc), previewing results, downloading wallpapers, and applying them through `hyprpaper`.
+Vicinae extension for searching [Wallhaven](https://wallhaven.cc), previewing results, downloading wallpapers, and applying them through swaybg or Hyprpaper.
 
 ## Command
 
@@ -19,7 +19,7 @@ Vicinae extension for searching [Wallhaven](https://wallhaven.cc), previewing re
 
 - `Enter` opens the full preview.
 - Save/download writes the image to the configured directory.
-- `Cmd+S` downloads and applies the wallpaper through hyprpaper.
+- `Cmd+S` downloads and applies the wallpaper using the last renderer choice saved by Local Wallpaper (Automatic by default).
 - Open opens the Wallhaven page in the browser.
 - Copy actions copy image and page URLs.
 - `Cmd+Shift+S` opens Wallhaven settings.
@@ -37,7 +37,7 @@ Vicinae extension for searching [Wallhaven](https://wallhaven.cc), previewing re
 - `401`: check the API key, especially for NSFW searches.
 - `429`: slow down requests or wait for the Wallhaven rate-limit window to reset.
 - Downloads fail: check filesystem permissions and the configured download directory.
-- Download-and-apply fails: check `hyprpaper` and the configured `hyprpaper.conf` path.
+- Download-and-apply fails: check the selected renderer is installed and, for Hyprpaper, the configured path is writable.
 
 ## Development
 
