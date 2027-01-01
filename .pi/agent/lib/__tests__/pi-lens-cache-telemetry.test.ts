@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 
 const bundle = readFileSync(
-  resolve(import.meta.dir, "../../npm/node_modules/pi-lens/dist/index.js"),
+  resolve(import.meta.dir, "../../npm/node_modules/pi-lens/dist/core.cjs"),
   "utf8",
 );
 
@@ -58,96 +58,39 @@ test("cache telemetry skips message access, hashing, attribution, and logging", 
   expect(touches).toEqual([]);
 });
 
-test("message_end skips cache attribution even for a stale session", () => {
-  let handler: (() => void) | undefined;
-  const code = section('  try {\n    pi.on?.("message_end",', "\n  const isPlainUserPrompt = ");
+test("message_end settles live answers without attributing cache usage", () => {
+  const settled: unknown[] = [];
+  let handler: ((event: object, ctx: object) => void) | undefined;
+  const code = section('  pi.on("message_end",', "\n  const observeRequest = ");
   runInNewContext(`${policy}\n${code}`, {
     lensEnabled: true,
-    pi: {
-      on: (_event: string, callback: () => void) => {
-        handler = callback;
-      },
-    },
-    getStableSessionId: () => {
-      throw new Error("Unexpected cache attribution");
-    },
-    probeCtxActive: () => false,
-    surfaceHandlerCrash: (_event: string, error: unknown) => {
-      throw error;
-    },
-    dbg: (message: string) => {
-      throw new Error(message);
-    },
+    pi: { on: (_name: string, callback: typeof handler) => { handler = callback; } },
+    probeCtxActive: (ctx: { active: boolean }) => ctx.active,
+    isModelAnswer: (message: string) => message === "answer",
+    entryReader: (ctx: object) => ctx,
+    transcriptEntries: { settle: (...args: unknown[]) => settled.push(args) },
+    surfaceHandlerCrash: (_name: string, error: unknown) => { throw error; },
+    dbg: () => {},
   });
-  if (!handler) throw new Error("message_end handler missing");
-  handler();
+  if (!handler) throw new Error("Missing message_end handler");
+  handler({ message: "answer" }, { active: false });
+  handler({ message: "answer" }, { active: true });
+  expect(settled).toEqual([[{ active: true }, true]]);
 });
 
-interface Message {
-  role: string;
-  content: string;
-}
-
-function injection(enabled: boolean, injectedText: string) {
-  const code = section("  const isPlainUserPrompt = ", "\n  const contextInjectionGuard = ");
-  return runInNewContext(`${policy}\n${instrumentation}\n${code}\ninjectIntoRequest`, {
-    lensEnabled: true,
-    contextInjectionEnabled: enabled,
-    getStableSessionId: () => "session",
-    classifyOwnedSessionEmission: () => "primary",
-    runtime: { turnIndex: 5, getInlineBlockersSnapshot: () => [] },
-    injectionLedger: { clearSession: () => {} },
-    readHostModelIdentity: () => ({ provider: "fixture", model: "fixture" }),
-    resolveRetainInjections: () => false,
-    resolvePiLensFlagWithSource: () => undefined,
-    pi: { getFlag: () => undefined },
-    globalConfig: {},
-    loadPiLensProjectConfig: () => ({}),
-    observedProviderCacheHit: () => undefined,
-    getLensFlag: () => false,
-    consumeTurnEndFindings: () => ({
-      messages: injectedText ? [{ role: "user", content: injectedText }] : [],
-    }),
-    consumeSessionStartGuidance: () => undefined,
-    consumeStagedTestRunnerFindings: () => undefined,
-    testRunnerDeliveryOwnerId: "fixture",
-    consumeAgentNudge: () => undefined,
-    cacheManager: {},
-    isStaleExtensionCtxError: () => false,
-    scopeOfSession2: () => undefined,
-    dbg: (message: string) => {
-      throw new Error(message);
-    },
-  }) as (
-    event: { messages: Message[] },
-    ctx: { cwd: string },
-    hook: string,
-  ) => Promise<{ messages: Message[] } | undefined>;
-}
-
-test("context injection still augments the latest user prompt without cache telemetry", async () => {
-  const system = { role: "system", content: "System prompt" };
-  const messages = [system, { role: "user", content: "Fix the bug" }];
-  const result = await injection(true, "LSP findings")({ messages }, { cwd: "/repo" }, "context");
-  expect(result?.messages).toEqual([
-    system,
-    { role: "user", content: "Fix the bug\n\nLSP findings" },
-  ]);
-  expect(result?.messages[0]).toBe(system);
-  expect(messages[1]?.content).toBe("Fix the bug");
-});
-
-test("context injection still appends diagnostics after an assistant message", async () => {
-  const messages = [{ role: "assistant", content: "Working" }];
-  const result = await injection(true, "LSP findings")({ messages }, { cwd: "/repo" }, "context");
-  expect(result?.messages).toEqual([...messages, { role: "user", content: "LSP findings" }]);
-});
-
-test("disabled and empty context injection preserve the request", async () => {
-  const messages = [{ role: "user", content: "Fix the bug" }];
-  expect(
-    await injection(false, "LSP findings")({ messages }, { cwd: "/repo" }, "context"),
-  ).toBeUndefined();
-  expect(await injection(true, "")({ messages }, { cwd: "/repo" }, "context")).toBeUndefined();
-  expect(messages).toEqual([{ role: "user", content: "Fix the bug" }]);
+test("before_agent_start delivers pending findings only when enabled", async () => {
+  const code = section('  pi.on("before_agent_start", wrapSessionEventHandler("before_agent_start", async (_event, ctx) => {', '\n  pi.on("agent_before_settle",');
+  for (const enabled of [true, false]) {
+    const message = { content: "LSP findings" };
+    const handler = runInNewContext(`${policy}\n${code}`, {
+      pi: { on: (_name: string, callback: unknown) => callback },
+      wrapSessionEventHandler: (_name: string, callback: unknown) => callback,
+      lensEnabled: true,
+      contextInjectionEnabled: enabled,
+      transcriptEntries: { draftForPrompt: () => message },
+      entryReader: () => ({}),
+      dbg: () => {},
+    });
+    expect(await handler({}, {})).toEqual(enabled ? { message } : undefined);
+  }
 });

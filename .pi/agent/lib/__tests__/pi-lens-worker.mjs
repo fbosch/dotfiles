@@ -12,15 +12,34 @@ registerHooks({
     if (id !== url) return result;
     return {
       ...result,
-      source: `${result.source}
-        export { buildWordIndexOffThread, buildWordIndex, collectWordIndexDocs, serializeWordIndex,
+      source: String(result.source).replace("return module.exports; });", `
+        return { buildWordIndexOffThread, buildWordIndex, collectWordIndexDocs, serializeWordIndex,
           runLensWorker, serializeSnapshotBody, preparedWordIndexes, searchWordIndex,
-          init_project_snapshot, PROJECT_SNAPSHOT_VERSION };`,
+          init_project_snapshot, PROJECT_SNAPSHOT_VERSION, resolveAnalysisRootPath }; });`),
     };
   },
 });
-const lens = await import(url);
+const lens = (await import(url)).default({
+  typebox: await import("typebox"),
+  "@earendil-works/pi-tui": await import("@earendil-works/pi-tui"),
+});
 const root = process.argv[3];
+const adopted = resolve(root, "../adopted");
+const nested = resolve(adopted, "nested");
+mkdirSync(nested, { recursive: true });
+writeFileSync(resolve(adopted, "package.json"), "{}");
+writeFileSync(resolve(nested, "jsconfig.json"), "{}");
+const shared = await import(new URL("./chunk-PKWERESB.js", url));
+for (const resolver of [lens.resolveAnalysisRootPath, shared.resolveAnalysisRootPath]) {
+  assert.equal(resolver(resolve(nested, "app.jsx"), root), nested);
+  assert.equal(resolver(resolve(nested, "app.tsx"), root), adopted);
+}
+writeFileSync(resolve(nested, "tsconfig.json"), "{}");
+for (const resolver of [lens.resolveAnalysisRootPath, shared.resolveAnalysisRootPath]) {
+  assert.equal(resolver(resolve(nested, "app.tsx"), root), nested);
+  assert.equal(resolver(resolve(nested, "app.py"), root), adopted);
+  assert.equal(resolver(resolve(nested, "app.tsx"), adopted), adopted);
+}
 writeFileSync(resolve(root, "example.lua"), "local myIdentifier = 10\nprint(myIdentifier)\n".repeat(10000));
 for (let i = 0; i < 20; i++) {
   writeFileSync(resolve(root, `other${i}.lua`), "local OtherIdentifier = 1\n");

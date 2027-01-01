@@ -603,7 +603,7 @@ test("well below the commit point, classification waits for the backlog's lead t
 });
 
 // 46% leaves 4k headroom: at the 2k minimum growth that is within twice one turn of classification.
-test("below half the window, decided masks stay pending until 90% context commits them without reclassifying", async () => {
+test("below half the window, decided masks stay pending until 80% context commits them without reclassifying", async () => {
   const f = await harness({ usage: { tokens: 46_000, contextWindow: 100_000, percent: 46 } });
   const decided = await f.run();
   expect(f.calls).toHaveLength(1);
@@ -612,7 +612,7 @@ test("below half the window, decided masks stay pending until 90% context commit
   f.commit(decided);
 
   expect(await f.run()).toBeUndefined();
-  f.setUsage({ tokens: 92_000, contextWindow: 100_000, percent: 92 });
+  f.setUsage({ tokens: 80_000, contextWindow: 100_000, percent: 80 });
   const forced = await f.run();
   expect(f.calls).toHaveLength(1);
   expect(edits(forced)).toHaveLength(1);
@@ -676,7 +676,7 @@ function cappedBodies() {
 }
 
 test("a pressure commit applies a full savings batch even with a classifier backlog", async () => {
-  const f = await harness({ bodies: cappedBodies(), usage: { tokens: 60_000, contextWindow: 100_000, percent: 60 } });
+  const f = await harness({ bodies: cappedBodies(), usage: { tokens: 120_000, contextWindow: 200_000, percent: 60 } });
   const held = await f.run();
   expect(customData(held)).toMatchObject({ classifierDecisionCount: 4, pendingMaskCount: 4 });
   expect(edits(held)).toEqual([]);
@@ -685,7 +685,7 @@ test("a pressure commit applies a full savings batch even with a classifier back
   expect(edits(committed)).toHaveLength(8);
   expect(customData(committed)).toMatchObject({ pendingMaskCount: 0, deferredCount: 4 });
   f.commit(committed);
-  f.setUsage({ tokens: 90_000, contextWindow: 100_000, percent: 90 });
+  f.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
   const remaining = await f.run();
   expect(customData(remaining)).toMatchObject({ maskedCount: 4, deferredCount: 0 });
 });

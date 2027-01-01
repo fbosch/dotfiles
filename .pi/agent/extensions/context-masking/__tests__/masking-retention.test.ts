@@ -316,13 +316,14 @@ describe("rolling masking policy", () => {
     );
   });
 
-  test("commits under context pressure only for a large batch, or for any saving at 90%", () => {
+  test("commits under context pressure only for a large batch, or for any saving at 80%", () => {
     const window = 100_000;
     const at = (tokens: number | null) => ({ tokens, contextWindow: window });
     expect(commitReady(at(49_999), window)).toBe(false);
-    expect(commitReady(at(50_000), 9_999)).toBe(false);
-    expect(commitReady(at(50_000), 10_000)).toBe(true);
-    expect(commitReady(at(90_000), 1)).toBe(true);
+    expect(commitReady(at(50_000), 4_999)).toBe(false);
+    expect(commitReady(at(50_000), 5_000)).toBe(true);
+    expect(commitReady(at(79_999), 1)).toBe(false);
+    expect(commitReady(at(80_000), 1)).toBe(true);
     expect(commitReady(at(95_000), 0)).toBe(false);
     expect(commitReady(at(null), window)).toBe(false);
     expect(commitReady(undefined, window)).toBe(false);
@@ -374,12 +375,12 @@ describe("rolling masking policy", () => {
 
   test("past half the window, classifies only for a reachable batch or near the forced commit", () => {
     const at = (tokens: number) => ({ tokens, contextWindow: 272_000 });
-    // The next pressure commit needs 27.2k of held savings; 4k of backlog adds about 2.2k.
+    // The next pressure commit needs 13.6k of held savings; 4k of backlog adds about 2.2k.
     expect(classificationDue(at(140_000), 4_000, 5_000)).toBe(false);
-    expect(classificationDue(at(140_000), 4_000, 5_000, 26_000)).toBe(true);
+    expect(classificationDue(at(140_000), 4_000, 5_000, 12_000)).toBe(true);
     expect(classificationDue(at(140_000), 50_000, 5_000)).toBe(true);
-    // 244.8k forced commit: 4.8k headroom at 5k growth is within twice one turn of classification.
-    expect(classificationDue(at(240_000), 4_000, 5_000)).toBe(true);
+    // 217.6k forced commit: 4.6k headroom at 5k growth is within twice one turn of classification.
+    expect(classificationDue(at(213_000), 4_000, 5_000)).toBe(true);
     expect(classificationDue(at(250_000), 4_000, undefined)).toBe(true);
   });
 

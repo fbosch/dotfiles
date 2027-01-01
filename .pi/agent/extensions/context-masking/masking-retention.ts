@@ -26,8 +26,8 @@ export const ROLLING_LIMITS = {
   // Committing a mask rewrites history, so the provider rebuilds its cached prompt after the
   // earliest edit. Replays of logged sessions favoured few large commits under context pressure.
   commitPressureRatio: 0.5,
-  commitBatchRatio: 0.1,
-  forceCommitRatio: 0.9,
+  commitBatchRatio: 0.05,
+  forceCommitRatio: 0.8,
   // Classify only as the commit point approaches: earlier decisions wait unused and are never revisited.
   growthSamples: 8,
   minGrowthTokens: 2_000,
@@ -71,7 +71,7 @@ function leadTimeReached(
 
 /**
  * Whether to classify the unassessed backlog now so decisions are ready when the next commit can happen.
- * Below 50% that is the first pressure commit. Past it, a commit needs a full batch of held masks or 90%
+ * Below 50% that is the first pressure commit. Past it, a commit needs a full batch of held masks or 80%
  * context, so classification waits until the backlog could complete a batch or the forced commit is near.
  */
 export function classificationDue(

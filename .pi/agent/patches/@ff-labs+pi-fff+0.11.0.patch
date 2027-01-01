@@ -16,10 +16,10 @@ index d77ed02..2bd197c 100644
  
      const result = FileFinder.create({
 diff --git a/node_modules/@ff-labs/pi-fff/src/index.ts b/node_modules/@ff-labs/pi-fff/src/index.ts
-index 0d0d61b..07de417 100644
+index 1a6cd49..be927b0 100644
 --- a/node_modules/@ff-labs/pi-fff/src/index.ts
 +++ b/node_modules/@ff-labs/pi-fff/src/index.ts
-@@ -598,6 +598,7 @@ export default function fffExtension(pi: ExtensionAPI) {
+@@ -613,6 +613,7 @@ export default function fffExtension(pi: ExtensionAPI) {
          value: buildAtCompletionValue(mixed.item.relativePath),
          label: mixed.item.fileName,
          description: mixed.item.relativePath,
@@ -27,7 +27,7 @@ index 0d0d61b..07de417 100644
        };
      });
    }
-@@ -992,6 +993,7 @@ export default function fffExtension(pi: ExtensionAPI) {
+@@ -1018,6 +1019,7 @@ export default function fffExtension(pi: ExtensionAPI) {
    });
  
    queueTool(() => toolNames.grep, {
@@ -35,7 +35,7 @@ index 0d0d61b..07de417 100644
      description: `Grep file contents. Smart-case, auto-detects regex vs literal, git-aware. Results are ranked by frecency (most-accessed files first); matches within a file stay in source order. Default limit ${DEFAULT_GREP_LIMIT}.`,
      promptSnippet: "Grep contents",
      promptGuidelines: (names) => [
-@@ -1183,6 +1185,7 @@ export default function fffExtension(pi: ExtensionAPI) {
+@@ -1280,6 +1282,7 @@ export default function fffExtension(pi: ExtensionAPI) {
    });
  
    queueTool(() => toolNames.find, {

@@ -1,9 +1,9 @@
 # Pi package patches
 
 Tracked patches preserve local changes to pinned Pi extensions:
-- `@ff-labs+pi-fff+0.11.0.patch` disables FFF's native watcher on macOS, forwards Git-status metadata for `@` suggestions, and marks the bounded find and grep tools for read-only programmatic dispatch.
-- `pi-hashline-edit-pro+6.0.1.patch` is rebased onto 7.1.1. It keeps one registry identity when Pi exposes a session file after early tool calls, preserving served anchors and reclamation state; it also keeps source type-safe under the local ES2022 and exact-optional checks and exposes processed image payloads and notes to codemode's `image()`.
-- `pi-lens+4.3.0.patch` is rebased onto 4.6.2. During startup, workers scan the project, detect languages, build or refresh the word index and encode it for the snapshot. Pi publishes the result only if the session is still active. The patch also refreshes hashline anchors after immediate formatting, avoids duplicate deferred formatting, and reports new Fallow findings as advisories after edits.
+- `@ff-labs+pi-fff+0.11.0.patch` is rebased onto 0.12.1. It disables FFF's native watcher on macOS, forwards Git-status metadata for `@` suggestions, and marks the bounded find and grep tools for read-only programmatic dispatch.
+- `pi-hashline-edit-pro+6.0.1.patch` is rebased onto 7.3.0. It keeps one registry identity when Pi exposes a session file after early tool calls, preserving served anchors and reclamation state; it also keeps source type-safe under the local ES2022 and exact-optional checks and exposes processed image payloads and notes to codemode's `image()`.
+- `pi-lens+4.3.0.patch` is rebased onto 4.9.1. Adopted JS and TS files use the nearest applicable `tsconfig.json` or `jsconfig.json`; `jsconfig.json` applies only to JavaScript. During startup, workers scan the project, detect languages, build or refresh the word index and encode it for the snapshot. Pi publishes the result only if the session is still active. The patch also refreshes hashline anchors after immediate formatting, avoids duplicate deferred formatting, and reports new Fallow findings as advisories after edits.
 
 Pi Lens prompt-cache telemetry is disabled by the patch. It skips conversation hashing, cache-usage attribution, and cache summaries without changing context injection, LSP diagnostics, or formatting. Other Pi Lens logs remain enabled.
 
@@ -27,9 +27,9 @@ The patch for `@link-foundation/sensitive-data-sanitizer@2.3.3` moves the four n
 2. Install the pinned extensions:
 
    ```sh
-   pi install npm:@ff-labs/pi-fff@0.11.0
-   pi install npm:pi-lens@4.6.2
-   pi install npm:pi-hashline-edit-pro@7.1.1
+   pi install npm:@ff-labs/pi-fff@0.12.1
+   pi install npm:pi-lens@4.9.1
+   pi install npm:pi-hashline-edit-pro@7.3.0
    ```
 
    If they are already installed, run

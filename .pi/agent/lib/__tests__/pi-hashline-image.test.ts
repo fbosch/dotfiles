@@ -50,7 +50,7 @@ function contextFor(cwd: string): ExtensionToolContext {
   const ctx = {
     cwd,
     tools: [readTool],
-    sessionManager: { getBranch: () => [] },
+    sessionManager: { getSessionId: () => "image-test", getBranch: () => [] },
     async executeTool(name: string, args: Record<string, unknown>) {
       if (name !== "read") throw new Error(`Unexpected tool ${name}`);
       const result = await readTool.execute("nested-read", args, undefined, undefined, ctx);

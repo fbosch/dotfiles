@@ -285,6 +285,8 @@
     "{\"source\":\"npm:pi-codex-goal@0.7.29\",\"scope\":\"user\"}": "0.7.29",
     "{\"source\":\"npm:pi-context-view@0.11.0\",\"scope\":\"user\"}": "0.11.0",
     "{\"source\":\"npm:pi-lens@4.9.0\",\"scope\":\"user\"}": "4.9.0",
-    "{\"source\":\"npm:pi-context-view@0.11.1\",\"scope\":\"user\"}": "0.11.1"
+    "{\"source\":\"npm:pi-context-view@0.11.1\",\"scope\":\"user\"}": "0.11.1",
+    "{\"source\":\"npm:pi-codex-goal@0.7.30\",\"scope\":\"user\"}": "0.7.30",
+    "{\"source\":\"npm:pi-lens@4.9.1\",\"scope\":\"user\"}": "4.9.1"
   }
 }

@@ -1,10 +1,11 @@
 # kind<TAB>package<TAB>patch filename<TAB>package-relative path<TAB>preimage SHA-256 or - if absent<TAB>postimage SHA-256 or - if absent
 package	@ff-labs/pi-fff	@ff-labs+pi-fff+0.11.0.patch	src/file-picker.ts	33bf924dea61e8f6977e1d73691570dd1c6808423780d72d2ab5ab4b31a36fe3	5b42c2bf337dbb3d37284df6c8f20ffa83d05d6bb37f3120ad670852febadd08
-package	@ff-labs/pi-fff	@ff-labs+pi-fff+0.11.0.patch	src/index.ts	cc34d7d15f9887de3e9efe61a8306e64a89d83e2f9099c3d53830cc2ae1257e7	4942d228ab75ddba8d7d7a3e9756b01d56dc9c5b05c397a5a4d196f0d8ae655b
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/anchor-registry.ts	e4eb7cc0839d2a8826386d6e0ec1363f203fd36f1df04e90b991653f25a9650f	c626f2f911fdcf88d14dd2819c1657316eb4063bd88b6a3d207e050d802297c6
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/apply.ts	2d8f14796bd5db57ee87139e7f42ae2a41040e19c3ab14a7867e68495a8e4b7f	ea6dc25d5f66066a75afa04ff32f6b38ebdfcaff1124394ffe94732069488011
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/hash.ts	65154cfcbba6f005b3f084fe4901a1ee2924890a783dc24b43bdb5fe528d2b5d	a78f1f2705a1ee9bba546eec5830e66f0dff3a9f4769ade757f73811c7f551d6
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/resolve.ts	ebbb7d4e6ae56dab5bfcdd0c82f033256ee9a4b63c90b870b5949e104e0aa0db	1306185b0319566e3ccc914c148bb15f02a15f853de2299a740e3e6dea825173
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/read.ts	24e8711c4f7b2d1489d974389e19ae1b20a7500a8618f237170c2de318c8e255	3a9b2eb22983a20997290890c2a64926f3cbdfd5670c091bd0260c395a6f4958
-package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/structured.ts	e26459a1808ba2cf1443c633ee38c628fcc3c5f7a84d241595ecfca460420b85	e4dcb6446ddc600b3cd4cbca6b7ea7d44871399a8aafa08a197b5e7d08e25696
-package	pi-lens	pi-lens+4.3.0.patch	dist/index.js	eca3d74f0655812e12bb6fca16a599682bb1a5f4bba91b4a02fb248310058533	d2748a6c39c6029dc78f53a7bdf073b7b1fb03cd8f0825c96b3c2b6f182dd70a
+package	@ff-labs/pi-fff	@ff-labs+pi-fff+0.11.0.patch	src/index.ts	dc4b60fdb2636859e8c201620da94baa28efe032356b62b8face7f9b58056af8	00488a4dd2bb6cc20371067cab6c8e6294d22c5f674994c0bed63cd7f0abe24f
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/anchor-registry.ts	ecfff2dc0716f887e3792c42e208b3af10b0e2e3742c4722b9ff806ae59b558b	ae368cf3d1deb7a305c412880829c7b259e38ac7c476c7367f39bc16ed616cf5
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/apply.ts	d2003dfd059af2258e19b518c43c84af71d3f930e8e35146741330805c3d236c	734225dce83b4ffeb67bb506c25800d8a33e7d48dfedaf83a416f30c08a6212b
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/hash.ts	44b06c36240f95903ff135fd2f2388cd13689ba97170452d8025aefc26d1354b	d6c20c8de0d440dbfdcbbb074682ceccb865961730033342e6bc0fa688d250f7
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/hashline/resolve.ts	0501917309386e738aacbd8dcb7f0ce21d2ba44df9263ab51601693032ce6ec4	9663409e846b36eb1f4681a149e66d5bda83cbfbcb487183944818e61a90c134
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/read.ts	707a9b2654b3bc7f33237829265825732d3e63a8c2d0d960a593d59c5d1dde88	ccaa9bb999fdb9310f2d311b4190fe0089f95fa431bbefc37c89e7585b739b09
+package	pi-hashline-edit-pro	pi-hashline-edit-pro+6.0.1.patch	src/structured.ts	dab3c9157b0f1f49a264f0192e29fed1876d01c18fb7e1ac8f92031a1b431a6e	bc4f5e7c2896800e7afa24e7f680d0806ee01fcc33dc0ad891ef67f1f4889449
+package	pi-lens	pi-lens+4.3.0.patch	dist/core.cjs	e8926111a828538046dc2ac6c868c7989eaadb6f525bd7b385850d2ca96925df	b6d72d1f3052f196a3b9e34df7b516557c4267506ca014a9a409aea2b1d7d3e9
+package	pi-lens	pi-lens+4.3.0.patch	dist/chunk-PKWERESB.js	98dd7806f659b0b31209d967907847e5c51e810faded6f811d3e680357a28251	5e483856297b875d75df9a7612cdd969e27ccc8e6e41c139200df9381cd27b58

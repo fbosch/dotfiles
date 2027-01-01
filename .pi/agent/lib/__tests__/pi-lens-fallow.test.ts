@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
 const agentRoot = resolve(import.meta.dir, "../..");
-const bundle = readFileSync(resolve(agentRoot, "npm/node_modules/pi-lens/dist/index.js"), "utf8");
+const bundle = readFileSync(resolve(agentRoot, "npm/node_modules/pi-lens/dist/core.cjs"), "utf8");
 const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0))
@@ -48,7 +48,7 @@ function catalog(
   const fallowDefinition = section("    FallowServer = {", "\n  }\n});");
   return runInNewContext(`(() => { let FallowServer; ${fallowDefinition} return ${code}; })()`, {
     ...servers,
-    path61: path,
+    require: () => path,
     NearestRoot: (markers: string[]) => markers,
     resolveAndLaunch,
   }) as { id: string; role: string; root: string[]; spawn(root: string): Promise<unknown> }[];
@@ -225,7 +225,7 @@ interface FallowFixtureDiagnostic {
 
 function workspaceFindings() {
   const code = `${section("var fallowWorkspaceDiagnostics = ", "\nfunction setupIncomingHandlers(")}\n({ recordFallowPublication, takeNewFallowFindings })`;
-  return runInNewContext(code, { normalizeMapKey: (value: string) => value, path61: path }) as {
+  return runInNewContext(code, { normalizeMapKey: (value: string) => value, require: () => path }) as {
     recordFallowPublication(
       root: string,
       filePath: string,

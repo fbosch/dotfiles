@@ -25,6 +25,7 @@ describe("pi-hashline-edit-pro package loading", () => {
       "grep",
       "insert",
       "move",
+      "outline",
       "read",
       "replace",
       "replace_match",

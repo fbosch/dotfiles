@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 
 const agentRoot = resolve(import.meta.dir, "../..");
 const patchPath = resolve(agentRoot, "patches/pi-lens+4.3.0.patch");
-const installedBundle = resolve(agentRoot, "npm/node_modules/pi-lens/dist/index.js");
+const installedBundle = resolve(agentRoot, "npm/node_modules/pi-lens/dist/core.cjs");
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -40,13 +40,13 @@ test("pi-lens locates its packaged grammars from the bundled runtime", () => {
   expect(end).toBeGreaterThan(start);
   const grammarDirectory = resolve(agentRoot, "npm/node_modules/pi-lens/grammars");
   const client = runInNewContext(
-    `({ ${bundle.slice(start, end).replace("import.meta.url", JSON.stringify(installedBundle))} })`,
+    `({ ${bundle.slice(start, end).replace("__piLensEntryUrl", JSON.stringify(installedBundle))} })`,
     {
       resolvePackagePath: (_module: string, asset: string) => {
         expect(asset).toBe("grammars");
         return grammarDirectory;
       },
-      fs82: { existsSync: (path: string) => path === grammarDirectory },
+      fs65: { existsSync: (path: string) => path === grammarDirectory },
     },
   );
   expect(client.bundledGrammarsDir()).toBe(grammarDirectory);
@@ -54,7 +54,7 @@ test("pi-lens locates its packaged grammars from the bundled runtime", () => {
 });
 
 test("Pi Lens builds and refreshes the word index off-thread and cancels retired builds", () => {
-  const fixture = mkdtempSync(resolve(tmpdir(), "pi-lens-worker-"));
+  const fixture = mkdtempSync(resolve(tmpdir(), "index-fixture-"));
   temporaryDirectories.push(fixture);
   const root = resolve(fixture, "project");
   mkdirSync(root);
@@ -68,9 +68,11 @@ test("Pi Lens builds and refreshes the word index off-thread and cancels retired
 test("the tracked patch round-trips against the installed pi-lens bundle", () => {
   const fixture = mkdtempSync(resolve(tmpdir(), "pi-lens-patch-"));
   temporaryDirectories.push(fixture);
-  const fixtureBundle = resolve(fixture, "node_modules/pi-lens/dist/index.js");
+  const fixtureBundle = resolve(fixture, "node_modules/pi-lens/dist/core.cjs");
   mkdirSync(dirname(fixtureBundle), { recursive: true });
   cpSync(installedBundle, fixtureBundle);
+  const chunk = "chunk-PKWERESB.js";
+  cpSync(resolve(dirname(installedBundle), chunk), resolve(dirname(fixtureBundle), chunk));
 
   const reverse = Bun.spawnSync(["git", "apply", "--reverse", patchPath], {
     cwd: fixture,
