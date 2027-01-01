@@ -12,6 +12,8 @@ host_pid=""
 # shellcheck source=.config/ags/scripts/runtime-artifacts.sh
 source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/runtime-artifacts.sh"
 require_private_runtime_directory
+# Sourcing the publisher resets its selection. Pass this host's generation to the recorder.
+export AGS_RUNTIME_ARTIFACT_GENERATION_DIR="$generation"
 cd -- "$working_directory"
 
 stop_host() {

@@ -361,7 +361,10 @@ test("the host owner removes its generation after the host exits", async () => {
     cmd: [
       "bash",
       "-c",
-      `source "$1"; configure_runtime_artifacts session || exit 1; generation="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"; "$2" "$generation" "$AGS_CONFIG_DIR" bash -c 'exit 0' || exit 1; printf '%s\\n' "$generation"`,
+      `source "$1"; configure_runtime_artifacts session || exit 1
+generation="$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"
+"$2" "$generation" "$AGS_CONFIG_DIR" bash -c 'test "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" = "$1"' host "$generation" || exit 1
+printf '%s\\n' "$generation"`,
       "runtime-artifacts-owner-test",
       publisher,
       owner,

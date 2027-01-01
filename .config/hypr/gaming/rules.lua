@@ -94,6 +94,8 @@ end
 local function register_steam_rules()
 	hl.window_rule({ match = { class = "^(steam)$", title = "^$" }, stay_focused = true })
 	hl.window_rule({ match = { class = "^(steam)$", title = "^$" }, min_size = "1 1" })
+	-- Steam's XWayland menus have transparent padding that window blur makes visible.
+	hl.window_rule({ match = { class = "^steam$", title = "^$", xwayland = true }, no_blur = true })
 
 	for _, initial_title in ipairs({ "^(Friends List)$", "^(Add Non-Steam Game)$" }) do
 		hl.window_rule({ match = { initial_title = initial_title }, float = true })
