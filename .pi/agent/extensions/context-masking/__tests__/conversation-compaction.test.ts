@@ -75,18 +75,28 @@ test("oversized prose remains whole in its archive and gets a conservative refer
   }
 });
 
-test("unmasked tool output also participates and its original call/result stay coherent", async () => {
+test.each([false, true])("unmasked tool output keeps its call and result (archive only: %s)", async (archiveOnly) => {
   const f = await fixture();
   f.manager.appendMessage({ role: "assistant", content: [{ type: "toolCall", id: "raw-call", name: "read", arguments: { path: "approved.txt" } }], api: "openai-responses", provider: "test", model: "test", usage, stopReason: "toolUse", timestamp: 3 });
   const text = "Approved value: æøå-42";
   f.manager.appendMessage({ role: "toolResult", toolName: "read", toolCallId: "raw-call", content: [{ type: "text", text }], timestamp: 4, isError: false });
   const input = { ...f.input, branch: f.manager.getBranch(), messages: f.manager.buildSessionProjection().messages };
   const requests: ClassifierRequest[] = [];
-  const result = await classifyCompaction(input, settings, { artifactRoot: f.root, classify: async request => { requests.push(request); return answer(request, name => name === "reference_r0" ? 1 : 0); } });
-  expect(result.kind).toBe("retained"); expect(JSON.stringify(requests)).toContain(text);
+  const result = await classifyCompaction(input, settings, { artifactRoot: f.root, archiveOnly, classify: async request => { requests.push(request); return answer(request, name => name === "reference_r0" ? 1 : 0); } });
+  expect(result.kind).toBe("retained");
   const saved = result.savedItems?.find(item => item.toolName === "read"); if (!saved) throw Error("Missing raw tool-output archive");
   expect(await readFile(saved.path, "utf8")).toBe(text);
-  expect(result.text).toContain("approved.txt"); expect(result.text).toContain(saved.path);
+  if (archiveOnly) {
+    expect(requests).toHaveLength(0);
+    expect(result.reason).toBe("archive-only");
+    const call = result.savedItems?.find(item => item.text?.includes("approved.txt"));
+    if (!call) throw Error("Missing archived tool call");
+    expect(await readFile(call.path, "utf8")).toContain('[tool call read] {"path":"approved.txt"}');
+  } else {
+    expect(JSON.stringify(requests)).toContain(text);
+    expect(result.text).toContain("approved.txt");
+    expect(result.text).toContain(saved.path);
+  }
   expect(result.text).not.toContain(text);
 });
 
@@ -124,22 +134,64 @@ test("symlinked conversation artifacts fail closed before any provider request",
   expect(await readFile(outside, "utf8")).toBe("Forbidden external text");
 });
 
-test("the live hook commits text-only compaction and pruned prose remains available through recall", async () => {
+test.each([
+  { extra: 0, mode: "classifier" },
+  { extra: 255, mode: "classifier" },
+  { extra: 255, mode: "deadline" },
+  { extra: 255, mode: "filter" },
+])("manual compaction preserves recall ($mode, $extra extra messages)", async ({ extra, mode }) => {
   const f = await fixture();
-  const kept = f.manager.appendMessage({ role: "user", content: "Protected recent tail", timestamp: 5 });
+  for (let i = 0; i < extra; i++)
+    f.manager.appendMessage({ role: "user", content: `Background item ${i}.`, timestamp: i + 3 });
+  const messagesToSummarize = f.manager.buildSessionProjection().messages;
+  const kept = f.manager.appendMessage({ role: "user", content: "Protected recent tail", timestamp: extra + 5 });
   type Handler = (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult | undefined>;
   let handler: Handler | undefined; let nativeCalls = 0;
   const api = { on: (_event: string, fn: Handler) => { handler = fn; }, appendEntry: (type: string, data: unknown) => { f.manager.appendCustomEntry(type, data); } } as unknown as Pick<ExtensionAPI, "on" | "appendEntry">;
-  registerClassifierCompaction(api, { settings: () => settings, artifactRoot: () => f.root, compact: async () => { nativeCalls++; throw Error("Native fallback must not run"); } });
-  const ctx = { hasUI: false, sessionManager: f.manager, modelRegistry: { getModelOfType: () => ({ id: "synthetic" }), classify: async (_model: unknown, request: ClassifierRequest) => answer(request) } } as unknown as ExtensionContext;
-  const event = { type: "session_before_compact", signal: new AbortController().signal, reason: "manual", willRetry: false, branchEntries: f.manager.getBranch(), preparation: { firstKeptEntryId: kept, messagesToSummarize: [...f.input.messages], turnPrefixMessages: [], isSplitTurn: false, tokensBefore: 10_000, fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() }, settings: { enabled: true, reserveTokens: 1000, keepRecentTokens: 10 } } } satisfies SessionBeforeCompactEvent;
+  const deadline = new AbortController();
+  const options = { settings: () => settings, artifactRoot: () => f.root,
+    manualClassifierDeadline: () => deadline.signal,
+    compact: async () => { nativeCalls++; throw Error("Native fallback must not run"); },
+  };
+  registerClassifierCompaction(api, options);
+  const requests: ClassifierRequest[] = [];
+  const notices: string[] = [];
+  const ctx = { hasUI: true, ui: { notify: (message: string) => notices.push(message) }, sessionManager: f.manager, modelRegistry: {
+    getModelOfType: () => ({ id: "synthetic" }),
+    classify: async (_model: unknown, request: ClassifierRequest) => {
+      requests.push(request);
+      if (mode === "deadline") {
+        deadline.abort();
+        return new Promise<ClassifierResponse>(() => {});
+      }
+      if (mode === "filter")
+        throw new Error('System One API error (403): {"error":{"code":403,"message":"Request blocked by content filter: test"}}');
+      return answer(request, name => name === "reference_t1" ? 1 : 0);
+    },
+  } } as unknown as ExtensionContext;
+  const prior = "Earlier checkpoint: preserve the yarrow constraint.";
+  const event = { type: "session_before_compact", signal: new AbortController().signal, reason: "manual", willRetry: false, branchEntries: f.manager.getBranch(), preparation: { firstKeptEntryId: kept, messagesToSummarize, turnPrefixMessages: [], isSplitTurn: false, tokensBefore: 10_000, previousSummary: prior, fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() }, settings: { enabled: true, reserveTokens: 1000, keepRecentTokens: 10 } } } satisfies SessionBeforeCompactEvent;
   if (!handler) throw Error("Missing hook"); const result = await handler(event, ctx);
-  expect(nativeCalls).toBe(0); expect(result?.compaction?.firstKeptEntryId).toBe(kept);
-  if (!result?.compaction) throw Error("Missing accepted compaction");
+  if (!result?.compaction) throw Error(`Missing accepted compaction: ${notices.join("; ")}`);
+  expect(nativeCalls).toBe(0);
+  expect(result.compaction.firstKeptEntryId).toBe(kept);
+  expect(JSON.stringify(requests)).not.toContain("yarrow constraint");
+  if (mode === "classifier") {
+    expect(result.compaction.usage?.totalTokens).toBe(requests.length * usage.totalTokens);
+    expect(result.compaction.details).toMatchObject({ expandedReferences: 0 });
+  } else {
+    expect(requests).toHaveLength(1);
+    expect(result.compaction.details).toMatchObject({ reason: "archive-only" });
+  }
+  if (extra) {
+    expect(f.manager.getBranch().filter(entry => entry.type === "compaction")).toHaveLength(0);
+  }
   f.manager.appendCompaction(result.compaction.summary, kept, 10_000, result.compaction.details);
   const active = JSON.stringify(f.manager.buildSessionProjection().messages);
   expect(active).toContain("Protected recent tail"); expect(active).not.toContain("Obsolete background");
   const recalled = await recallSaved(f.manager.getBranch(), f.root, "Obsolete background");
+  const checkpointRecall = await recallSaved(f.manager.getBranch(), f.root, "yarrow constraint");
+  expect(checkpointRecall.text).toContain(prior);
   expect(recalled.text).toContain("Obsolete background"); expect(recalled.skipped).toBe(0);
 });
 

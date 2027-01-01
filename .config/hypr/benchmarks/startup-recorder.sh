@@ -6,7 +6,7 @@ umask 077
 state_root="${HYPR_STARTUP_BENCHMARK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hypr-startup-benchmark}"
 readonly state_root
 readonly markers=(waybar-request waybar-layer-mapped ags-component-host-main-complete workspace-routed wallpaper-mapped startup-actions-done ags-init-failed routing-failed)
-desktop_helper="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/desktop-timing.py"
+desktop_helper="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/desktop-timing.lua"
 readonly desktop_helper
 readonly target_runs=3
 readonly capture_timeout_seconds=120
@@ -229,7 +229,7 @@ begin() {
     record_details "$run_dir" config "${@:3}"
     # Don't hold the campaign lock or compositor pipes while waiting on optional milestones.
     if [[ -z "${HYPR_STARTUP_BENCHMARK_STATE_DIR:-}" ]]; then
-      (exec {campaign_lock_fd}>&-; sleep 12; python3 "$desktop_helper" collect "$run_dir") </dev/null >/dev/null 2>&1 &
+      (exec {campaign_lock_fd}>&-; sleep 12; luajit "$desktop_helper" collect "$run_dir") </dev/null >/dev/null 2>&1 &
     fi
   fi
   finish_if_complete
@@ -335,7 +335,7 @@ report() {
   [[ -n "$campaign" ]] || fail "no current capture campaign"
   mode="$(campaign_mode)"
   if [[ "$mode" == desktop ]]; then
-    python3 "$desktop_helper" report "$campaign" "$capture_timeout_seconds"
+    luajit "$desktop_helper" report "$campaign" "$capture_timeout_seconds"
     return
   fi
   local -a complete_waybar=() complete_ags=()

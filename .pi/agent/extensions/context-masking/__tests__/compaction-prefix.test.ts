@@ -65,6 +65,35 @@ test("an oversized projected span compacts only an edited prefix and keeps the e
   expect(manager.buildSessionProjection().messages.slice(1)).toEqual(before.slice(cut));
 });
 
+test("manual compaction rolls bounded passes into one checkpoint at Pi's original boundary", async () => {
+  const { run, event, manager, messages } = fixture(300, "manual");
+  const passes: Preparation[] = [];
+  const result = await run(prep => passes.push(prep));
+  expect(passes.length).toBeGreaterThan(2);
+  expect(passes.flatMap(pass => [...pass.messagesToSummarize, ...pass.turnPrefixMessages])).toEqual(messages);
+  expect(passes[0]?.previousSummary).toBe("Earlier decisions");
+  for (const pass of passes.slice(1)) expect(pass.previousSummary).toBe("Complete checkpoint");
+  const checkpoint = result?.compaction;
+  if (!checkpoint) throw Error("Missing checkpoint");
+  expect(checkpoint.firstKeptEntryId).toBe(event.preparation.firstKeptEntryId);
+  manager.appendCompaction(checkpoint.summary, checkpoint.firstKeptEntryId, checkpoint.tokensBefore);
+  expect(manager.buildSessionProjection().messages.slice(1)).toEqual([
+    { role: "user", content: "Original tail", timestamp: 20 },
+  ]);
+});
+
+test("cancelling a later manual pass does not save a partial checkpoint", async () => {
+  const { run, manager, controller } = fixture(300, "manual");
+  const original = manager.buildSessionProjection().messages;
+  let calls = 0;
+  const result = await run(() => {
+    if (++calls === 2) controller.abort();
+  });
+  expect(calls).toBe(2);
+  expect(result).toEqual({ cancel: true });
+  expect(manager.buildSessionProjection().messages).toEqual(original);
+});
+
 test("overflow recovery keeps Pi's full cut for the single retry", async () => {
   const { run, event } = fixture(150, "overflow");
   const result = await run(prep => {

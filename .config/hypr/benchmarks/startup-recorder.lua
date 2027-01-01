@@ -76,6 +76,8 @@ function recorder.start_config()
 		return
 	end
 	phases = { quote("begin=" .. timestamp()) }
+	-- Timestamp existing Aquamarine messages without enabling additional logging.
+	hl.config({ debug = { disable_time = false } })
 	return measure
 end
 

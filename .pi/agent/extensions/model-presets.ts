@@ -27,15 +27,15 @@ interface Preset {
 export const MODEL_PRESETS = {
   discovery: {
     models: [
-      { model: "openai-codex/gpt-6-luna-fast", thinking: ["minimal"], defaultThinking: "minimal" },
+      { model: "openai-codex/gpt-6-luna", thinking: ["minimal"], defaultThinking: "minimal" },
     ],
   },
   routine: {
-    models: [{ model: "openai-codex/gpt-6-luna-fast", thinking: ["low"], defaultThinking: "low" }],
+    models: [{ model: "openai-codex/gpt-6-luna", thinking: ["low"], defaultThinking: "low" }],
   },
   verification: {
     models: [
-      { model: "openai-codex/gpt-6-luna-fast", thinking: ["medium"], defaultThinking: "medium" },
+      { model: "openai-codex/gpt-6-luna", thinking: ["medium"], defaultThinking: "medium" },
     ],
   },
   "focused-execution": {

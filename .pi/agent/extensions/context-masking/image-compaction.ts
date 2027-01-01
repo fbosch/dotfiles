@@ -115,6 +115,11 @@ export async function classifyWithImages(
       return { ...fail("image-archive-failed"), failureDetail: compactionFailureDetail("image-archive", error) };
     }
   }
+  if (dependencies.archiveOnly) {
+    if (skippedImages.length) return fail("image-archive-failed");
+    const result = await textClassifier({ ...input, messages }, settings, dependencies, signal);
+    return { ...result, images: images.map(image => ({ ...image, action: "reference", forced: true })) };
+  }
   if (messages.some(message => message.role === "bashExecution")) return fail("unsupported-content");
   // shortcut: Pi's classifier gate accepts at most four images per request. Keep pixels inline
   // until cross-image decisions can be batched without losing revisions.

@@ -85,7 +85,7 @@ local commands = {
 	background(paths.runtime_script("windows/daemons/picture-in-picture.sh")),
 	background(paths.runtime_script("gaming/daemons/gaming-session-watchdog/gaming-session-watchdog.sh")),
 	background(paths.runtime_script("gaming/gamescope-clipboard-sync.sh")),
-	session("hyprpaper"),
+	host ~= "rvn-pc" and session("hyprpaper"),
 	-- Keep Hyprland's layer blur until SwayNC can request GTK blur regions for toasts.
 	"uwsm-app -s s -a swaync -- env GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 swaync -c ~/.config/swaync/config.json -s ~/.config/swaync/style.css",
 	session(ags_command),
@@ -95,11 +95,22 @@ local commands = {
 
 if host == "rvn-pc" then
 	table.insert(commands, 1, "xrandr --output DP-2 --primary")
+	-- Queue the wallpaper before uwsm-app's daemon and FIFO are ready. Keep
+	-- the same session ordering and lifetime as UWSM's graphical scopes.
+	table.insert(
+		commands,
+		1,
+		"systemd-run --user --scope --slice=session-graphical.slice"
+			.. " --property=After=graphical-session.target --property=PartOf=graphical-session.target"
+			.. " --quiet --collect --same-dir -- hyprpaper"
+	)
 end
 
 local function run_commands()
 	for _, startup_command in ipairs(commands) do
-		hl.exec_cmd(startup_command)
+		if startup_command then
+			hl.exec_cmd(startup_command)
+		end
 	end
 end
 

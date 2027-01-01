@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
   loadAutoSessionTitleSettings,
   resolveAutoSessionTitleSettings,
 } from "../settings";
@@ -11,8 +10,11 @@ import {
 const temporaryDirectories: string[] = [];
 
 describe("auto-session-title settings", () => {
-  test("uses Luna Fast with low reasoning by default", () => {
-    expect(resolveAutoSessionTitleSettings(undefined)).toEqual(DEFAULT_AUTO_SESSION_TITLE_SETTINGS);
+  test("uses Luna with low reasoning by default", () => {
+    expect(resolveAutoSessionTitleSettings(undefined)).toEqual({
+      model: { provider: "openai-codex", id: "gpt-6-luna" },
+      thinkingLevel: "low",
+    });
   });
 
   test("loads the model and thinking level from global settings", () => {
@@ -43,7 +45,10 @@ describe("auto-session-title settings", () => {
       }),
     );
 
-    expect(loadAutoSessionTitleSettings(path)).toEqual(DEFAULT_AUTO_SESSION_TITLE_SETTINGS);
+    expect(loadAutoSessionTitleSettings(path)).toEqual({
+      model: { provider: "openai-codex", id: "gpt-6-luna-fast" },
+      thinkingLevel: "low",
+    });
   });
 
   test.each([

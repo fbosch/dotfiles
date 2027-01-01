@@ -10,12 +10,15 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { isMatching, P } from "ts-pattern";
 import {
+  ARCHIVE_ONLY_SUMMARY,
   CLASSIFIER_DEFAULTS,
+  type CompactionInput,
   type ClassifierSettings,
   classifyCompaction,
 } from "./classifier-compaction";
 
-import { smallerPrefix } from "./compaction-prefix";
+import { continueManualCompaction, smallerPrefix } from "./compaction-prefix";
+import { ManualCompactionBudget } from "./manual-compaction-budget";
 import { ClassifierDecisionCache } from "./classifier-cache";
 import { HYBRID_CHECKPOINT, prepareHybridSummary, restoreCheckpointFiles } from "./hybrid-summary";
 import { sumUsage } from "./classifier-compaction";
@@ -138,6 +141,7 @@ interface Dependencies {
   artifactRoot: () => string;
   globalSettings?: (ctx: ExtensionContext) => unknown;
   compact?: typeof compact;
+  manualClassifierDeadline?: () => AbortSignal;
 }
 
 function loadGlobalSettings(ctx: ExtensionContext): GlobalSettings {
@@ -223,7 +227,7 @@ export function registerClassifierCompaction(
       return { cancel: true };
     }
   };
-  const attempt = async (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => {
+  const attempt = async (event: SessionBeforeCompactEvent, ctx: ExtensionContext, manual?: ManualCompactionBudget) => {
     const imageInput = [...event.preparation.messagesToSummarize, ...event.preparation.turnPrefixMessages].some(message =>
       "content" in message && Array.isArray(message.content) && message.content.some(block => block.type === "image")) || checkpointImages(event.branchEntries).some(image => image.action !== "omit");
     let settings: ClassifierSettings;
@@ -239,37 +243,66 @@ export function registerClassifierCompaction(
     }
     if (!settings.enabled) return undefined;
     if (event.signal.aborted) return { cancel: true };
-    const model = ctx.modelRegistry.getModelOfType("classifier", settings.provider, settings.model);
-    if (!model) {
+    const model = manual?.archiveOnly ? undefined : ctx.modelRegistry.getModelOfType("classifier", settings.provider, settings.model);
+    if (!model && !manual?.archiveOnly) {
       if (ctx.hasUI)
         ctx.ui.notify("Classifier model unavailable; using normal compaction.", "warning");
       return imageInput ? { cancel: true } : fallback(event, ctx);
     }
     const sessionId = ctx.sessionManager.getSessionId();
     if (sessionId !== cacheSessionId) { cache = new ClassifierDecisionCache(); cacheSessionId = sessionId; }
-    const result = await classifyCompaction(
-      {
-        messages: [
-          ...event.preparation.messagesToSummarize,
-          ...event.preparation.turnPrefixMessages,
-        ],
-        branch: event.branchEntries,
-        sessionId,
-        previousImages: checkpointImages(event.branchEntries),
-        ...(event.preparation.previousSummary
-          ? { previousSummary: event.preparation.previousSummary }
-          : {}),
-        ...(event.customInstructions ? { instructions: event.customInstructions } : {}),
+    const previousSummary = event.preparation.previousSummary;
+    const input: CompactionInput = {
+      messages: [...event.preparation.messagesToSummarize, ...event.preparation.turnPrefixMessages],
+      branch: event.branchEntries,
+      sessionId,
+      // Earlier checkpoints stay in local recall; only the new span goes back to the classifier.
+      ...(!manual && { previousImages: checkpointImages(event.branchEntries), ...(previousSummary ? { previousSummary } : {}) }),
+      ...(event.customInstructions ? { instructions: event.customInstructions } : {}),
+    };
+    const artifactRoot = dependencies.artifactRoot();
+    const run = (archiveOnly: boolean) => classifyCompaction(input, settings, {
+      artifactRoot,
+      cache,
+      archiveOnly,
+      deferReduction: !!manual,
+      classify: (request, signal) => {
+        if (!model) throw new Error("Classifier unavailable");
+        const send = (requestSignal?: AbortSignal) =>
+          ctx.modelRegistry.classify(model, request, requestSignal ? { signal: requestSignal } : {});
+        return manual ? manual.classify(send, signal ?? event.signal) : send(signal);
       },
-      settings,
-      {
-        artifactRoot: dependencies.artifactRoot(),
-        cache,
-        classify: (request, signal) =>
-          ctx.modelRegistry.classify(model, request, signal ? { signal } : {}),
-      },
-      event.signal,
-    );
+    }, event.signal);
+    let archiveOnly = manual?.archiveOnly ?? false;
+    let result = await run(archiveOnly);
+    if (event.signal.aborted) return { cancel: true };
+    if (manual && !archiveOnly && (result.contentFilterBlocked || (manual.archiveOnly && result.kind === "fallback"))) {
+      manual.stopClassifier();
+      archiveOnly = true;
+      const assessment = result;
+      result = {
+        ...(await run(true)),
+        requestBytes: assessment.requestBytes,
+        classifierMs: assessment.classifierMs,
+        usage: assessment.usage,
+        usageComplete: assessment.usageComplete,
+        ...(assessment.contentFilterBlocked && { contentFilterBlocked: true }),
+      };
+    }
+    if (event.signal.aborted) return { cancel: true };
+    if (archiveOnly && result.kind === "fallback") {
+      if (ctx.hasUI) ctx.ui.notify("Could not archive the conversation. Compaction was cancelled.", "error");
+      return { cancel: true };
+    }
+    if (manual && result.kind === "retained" && previousSummary && previousSummary !== ARCHIVE_ONLY_SUMMARY) {
+      try {
+        const archive = await saveConversationArtifact(artifactRoot, sessionId, previousSummary);
+        result.savedItems = [...(result.savedItems ?? []), { ...archive, toolName: "compaction:prior-checkpoint", text: previousSummary }];
+      } catch {
+        if (ctx.hasUI) ctx.ui.notify("Could not archive the previous checkpoint. Compaction was cancelled.", "error");
+        return { cancel: true };
+      }
+    }
     if (result.reason === "image-processor-unavailable") {
       if (!event.signal.aborted && ctx.hasUI) ctx.ui.notify(`Compaction cancelled: ${result.failureDetail ?? "Sharp is unavailable"}.`, "error");
       return { cancel: true };
@@ -308,12 +341,12 @@ export function registerClassifierCompaction(
       } };
     };
     let selectedPreparation: SessionBeforeCompactEvent["preparation"] | undefined;
-    if (settings.mode === "hybrid" && result.kind === "retained") {
+    if (!archiveOnly && settings.mode === "hybrid" && result.kind === "retained") {
       const selected = { ...event.preparation, messagesToSummarize: [{ role: "user" as const, content: result.text, timestamp: 0 }], turnPrefixMessages: [] };
       delete selected.previousSummary;
       selectedPreparation = prepareHybridSummary(selected, [], settings.maxSummaryInputBytes);
     }
-    if (settings.mode === "hybrid" && result.kind === "retained" && !selectedPreparation) {
+    if (!archiveOnly && settings.mode === "hybrid" && result.kind === "retained" && !selectedPreparation) {
       result.kind = "fallback"; result.reason = "summary-input-limit";
     }
     const audit = {
@@ -368,7 +401,7 @@ export function registerClassifierCompaction(
       if (ctx.hasUI) ctx.ui.notify(`Classifier compaction fell back: ${result.failureDetail ?? result.reason}.`, "warning");
       return imageFallback();
     }
-    if (result.contentFilterBlocked && ctx.hasUI)
+    if (!archiveOnly && result.contentFilterBlocked && ctx.hasUI)
       ctx.ui.notify("Classifier content filter blocked assessment; continuing with archive references.", "warning");
     if (settings.mode === "hybrid" && selectedPreparation) {
       const native = await fallback(event, ctx, selectedPreparation, !result.contentFilterBlocked);
@@ -424,16 +457,12 @@ export function registerClassifierCompaction(
       },
     };
   };
-  pi.on("session_before_compact", async (event, ctx) => {
-    if (event.signal.aborted) return { cancel: true };
+  const compactPass = async (event: SessionBeforeCompactEvent, ctx: ExtensionContext, manual?: ManualCompactionBudget) => {
     const bounded = smallerPrefix(event);
     let selected = bounded ? { ...event, preparation: bounded } : event;
     for (let pass = 0; ; pass++) {
       try {
-        const result = await attempt(selected, ctx);
-        if (result?.compaction && selected !== event && ctx.hasUI)
-          ctx.ui.notify("Checkpoint covers only the oldest messages. Newer messages stay in context.", "info");
-        return result;
+        return await attempt(selected, ctx, manual);
       } catch (error) {
         if (!(error instanceof SummaryTokenCap)) throw error;
         if (event.signal.aborted) return { cancel: true };
@@ -445,6 +474,29 @@ export function registerClassifierCompaction(
         if (ctx.hasUI) ctx.ui.notify("Summary hit the token limit. Retrying with a smaller portion of the conversation.", "warning");
         selected = { ...event, preparation: smaller };
       }
+    }
+  };
+
+  pi.on("session_before_compact", async (event, ctx) => {
+    const manual = event.reason === "manual" ? new ManualCompactionBudget(dependencies.manualClassifierDeadline?.()) : undefined;
+    let remaining = event;
+    let usage: NonNullable<SessionBeforeCompactResult["compaction"]>["usage"];
+    for (;;) {
+      if (event.signal.aborted) return { cancel: true };
+      const result = await compactPass(remaining, ctx, manual);
+      if (event.signal.aborted) return { cancel: true };
+      const checkpoint = result?.compaction;
+      if (!checkpoint) return remaining === event ? result : { cancel: true };
+      if (checkpoint.firstKeptEntryId === event.preparation.firstKeptEntryId || event.reason !== "manual") {
+        if (checkpoint.firstKeptEntryId !== event.preparation.firstKeptEntryId && ctx.hasUI)
+          ctx.ui.notify("Checkpoint covers only the oldest messages. Newer messages stay in context.", "info");
+        if (manual?.archiveOnly && checkpoint.summary === ARCHIVE_ONLY_SUMMARY && ctx.hasUI)
+          ctx.ui.notify("Used local archives instead of a classifier summary. Use recall for older details.", "info");
+        if (!usage) return result;
+        return { compaction: { ...checkpoint, usage: checkpoint.usage ? sumUsage(usage, checkpoint.usage) : usage } };
+      }
+      if (checkpoint.usage) usage = sumUsage(usage, checkpoint.usage);
+      remaining = continueManualCompaction(remaining, checkpoint, ctx.sessionManager.getBranch());
     }
   });
 }

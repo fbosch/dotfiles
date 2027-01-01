@@ -1,4 +1,4 @@
-import { estimateTokens, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import { type CompactionEntry, estimateTokens, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import { restoreCheckpointFiles } from "./hybrid-summary";
 
 type Preparation = SessionBeforeCompactEvent["preparation"];
@@ -60,4 +60,38 @@ export function smallerPrefix(event: SessionBeforeCompactEvent, afterTokenCap = 
     messagesToSummarize: prefix, turnPrefixMessages: [], isSplitTurn: false,
     fileOps: prefixFileOps(prefix),
   }, branchEntries);
+}
+
+export function continueManualCompaction(
+  event: SessionBeforeCompactEvent,
+  checkpoint: Pick<CompactionEntry, "summary" | "firstKeptEntryId" | "tokensBefore" | "details">,
+  branch: SessionBeforeCompactEvent["branchEntries"],
+): SessionBeforeCompactEvent {
+  const { preparation } = event;
+  const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
+  const boundary = event.branchEntries.find(entry => entry.id === checkpoint.firstKeptEntryId);
+  const cut = boundary?.type === "message" ? messages.indexOf(boundary.message) : -1;
+  if (cut <= 0) throw new Error("Manual compaction did not advance to a known message boundary");
+  const historyLength = preparation.messagesToSummarize.length;
+  const insideSplitTurn = cut > historyLength;
+  return {
+    ...event,
+    // Let the next pass replay the same archive catalog and metadata as a saved checkpoint,
+    // without committing a partial cut or ending Pi's manual compaction lifecycle.
+    branchEntries: [...branch, {
+      ...checkpoint,
+      type: "compaction",
+      id: crypto.randomUUID(),
+      parentId: branch.at(-1)?.id ?? null,
+      timestamp: new Date().toISOString(),
+    }],
+    preparation: {
+      ...preparation,
+      previousSummary: checkpoint.summary,
+      // Once the user prompt is in the checkpoint, summarize the remaining turn with that history.
+      messagesToSummarize: insideSplitTurn ? messages.slice(cut) : preparation.messagesToSummarize.slice(cut),
+      turnPrefixMessages: insideSplitTurn ? [] : preparation.turnPrefixMessages,
+      isSplitTurn: !insideSplitTurn && preparation.isSplitTurn,
+    },
+  };
 }

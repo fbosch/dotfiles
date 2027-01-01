@@ -148,6 +148,10 @@ build_executable_artifact() {
 }
 
 
+session_cache() {
+    bun --no-env-file --no-install "$RUNTIME_ARTIFACTS_SCRIPT_DIR/session-cache.ts" \
+        "$AGS_CONFIG_DIR" "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" "$1"
+}
 publish_runtime_artifacts_impl() {
     local mode="$1"
     local build_bundled_host=false
@@ -181,6 +185,14 @@ publish_runtime_artifacts_impl() {
         return 0
     fi
 
+    local cache_key=""
+    if [[ "$mode" == session && -f "$AGS_ABOUT_THIS_PC_CONFIG_PATH" ]]; then
+        cache_key="$(session_cache "")" || cache_key=""
+        if [[ "$cache_key" == hit ]]; then
+            RUNTIME_ARTIFACT_BUNDLED_HOST_READY=true
+            return 0
+        fi
+    fi
     if ! build_executable_artifact \
         "$AGS_BUNDLED_CONFIG_PATH" \
         "$AGS_BUNDLED_EXECUTABLE_PATH"; then
@@ -208,6 +220,9 @@ publish_runtime_artifacts_impl() {
         RUNTIME_ARTIFACT_WARNING="Failed to build About This PC; source fallback will be used"
     fi
 
+    if [[ -n "$cache_key" && -z "$RUNTIME_ARTIFACT_WARNING" ]]; then
+        session_cache "$cache_key" || true
+    fi
     RUNTIME_ARTIFACT_BUNDLED_HOST_READY=true
 }
 

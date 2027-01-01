@@ -118,8 +118,11 @@ describe("quota-aware model presets", () => {
       expect(MODEL_PRESETS[id].models[0].defaultThinking).toBe(defaultThinking);
     }
   });
-  test("selected writing and review workloads use workload-specific models and effort", () => {
+  test("selected presets use workload-specific models and effort", () => {
     for (const [id, model, thinking, defaultThinking] of [
+      ["discovery", "gpt-6-luna", ["minimal"], "minimal"],
+      ["routine", "gpt-6-luna", ["low"], "low"],
+      ["verification", "gpt-6-luna", ["medium"], "medium"],
       ["creative", "gpt-6.2-sol", ["low"], "low"],
       ["planning", "gpt-6.2-sol", ["low", "medium", "high", "xhigh"], "medium"],
       ["deliberation", "gpt-6.2-sol", ["medium", "high", "xhigh"], "high"],

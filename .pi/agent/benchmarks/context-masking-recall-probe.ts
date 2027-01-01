@@ -319,7 +319,7 @@ async function probeOnce(
 }
 
 async function main(): Promise<void> {
-  const [models = "openai-codex/gpt-6-luna-fast", repeatsArg = "2"] = process.argv.slice(2);
+  const [models = "openai-codex/gpt-6-luna", repeatsArg = "2"] = process.argv.slice(2);
   const repeats = Number(repeatsArg);
   const root = join(tmpdir(), `context-masking-probe-${Date.now()}`);
   // PROBE_ISOLATE=1 runs only the compacted case with every other extension disabled, once with

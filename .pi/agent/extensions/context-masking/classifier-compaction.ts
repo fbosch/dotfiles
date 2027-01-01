@@ -24,6 +24,7 @@ export type ClassifierResponse = Awaited<ReturnType<ModelRuntime["classify"]>>;
 type Usage = NonNullable<ClassifierResponse["usage"]>;
 class UnsupportedContentError extends Error {}
 class ArchiveFailure extends Error {}
+export const ARCHIVE_ONLY_SUMMARY = "Earlier conversation was archived without a summary. Use recall to find saved evidence.";
 export const CLASSIFIER_DEFAULTS = {
   enabled: false,
   mode: "extractive" as "extractive" | "hybrid",
@@ -265,6 +266,7 @@ async function classifyTextCompaction(
     artifactRoot: string;
     cache?: ClassifierDecisionCache;
     deferReduction?: boolean;
+    archiveOnly?: boolean;
     fitsRequest?: (request: ClassifierRequest) => boolean;
     classify: (request: ClassifierRequest, signal?: AbortSignal) => Promise<ClassifierResponse>;
   },
@@ -337,6 +339,10 @@ async function classifyTextCompaction(
     } catch { throw new ArchiveFailure("conversation-archive-failed"); }
   };
   const prose = async (text: string, role: string, metadata = "", existing?: MaskedItem, referenceOnly = false) => {
+    if (dependencies.archiveOnly) {
+      if (text) await archive(`[${role}]\n${text}`, `conversation:${role}`);
+      return;
+    }
     if (!text) return;
     // Recovered originals do not consume the separate limit for newly archived text.
     if (proseCount >= MAX_CLASSIFIER_SOURCES || (!existing && freshProseCount >= 256))
@@ -427,6 +433,10 @@ async function classifyTextCompaction(
               continue;
             }
             if (!candidate) return fallback("orphan-or-mismatched-result");
+            if (dependencies.archiveOnly) {
+              await prose(`[tool call ${block.name}] ${JSON.stringify(block.arguments)}`, "assistant");
+              continue;
+            }
             pieces.push({ text: `[tool call ${block.name}] ${JSON.stringify(block.arguments)}`, candidate: candidate.id, part: "call" });
           } else if (block.type !== "thinking") throw new UnsupportedContentError("unsupported-content");
         }
@@ -434,7 +444,12 @@ async function classifyTextCompaction(
         const candidate = byCall.get(message.toolCallId);
         if (!candidate) return fallback("orphan-or-mismatched-result");
         pieces.push({ text: textOf(message), candidate: candidate.id, part: "result" });
+      } else if (dependencies.archiveOnly && message.role === "bashExecution") {
+        await prose(`$ ${message.command}\n${message.output}`, "bashExecution");
       } else await prose(textOf(message), message.role);
+    }
+    if (dependencies.archiveOnly) {
+      return { ...outcome, kind: "retained", reason: "archive-only", text: ARCHIVE_ONLY_SUMMARY };
     }
     if (!candidates.length) return fallback("no-content");
   } catch (error: unknown) {

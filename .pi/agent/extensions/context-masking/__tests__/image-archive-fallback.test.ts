@@ -76,7 +76,7 @@ async function fixture(mode: "extractive" | "hybrid", previousImage = false, goo
     },
   });
   const event = {
-    type: "session_before_compact", reason: "manual", willRetry: false,
+    type: "session_before_compact", reason: "threshold", willRetry: false,
     signal: controller.signal, branchEntries: manager.getBranch(),
     customInstructions: "Keep the current decision.",
     preparation: {

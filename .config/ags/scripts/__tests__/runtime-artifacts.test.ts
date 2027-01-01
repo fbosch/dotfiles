@@ -55,6 +55,7 @@ async function createFixture(): Promise<Fixture> {
     join(binDirectory, "ags"),
     `#!/usr/bin/env bash
 source_path="\${@: -2:1}"
+echo build >> "$AGS_CONFIG_DIR/builds"
 output_path="\${@: -1}"
 if [[ "\${FAIL_ABOUT_THIS_PC:-}" == "1" && "$source_path" == *config-about-this-pc.tsx ]]; then
   exit 1
@@ -70,6 +71,7 @@ chmod 755 "$output_path"
     environment: {
       ...process.env,
       AGS_CONFIG_DIR: configDirectory,
+      XDG_CACHE_HOME: join(root, "cache"),
       PATH: `${binDirectory}:${process.env.PATH ?? ""}`,
       XDG_RUNTIME_DIR: runtimeDirectory,
     },
@@ -87,6 +89,97 @@ function outputLines(output: Uint8Array): string[] {
   return new TextDecoder().decode(output).trim().split("\n");
 }
 
+async function session(fixture: Fixture): Promise<string> {
+  const result = runPublisher(fixture, 'publish_runtime_artifacts session || exit 1; echo "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"');
+  expect(result.exitCode).toBe(0);
+  return outputLines(result.stdout)[0];
+}
+
+async function builds(fixture: Fixture): Promise<number> {
+  return outputLines(await Bun.file(join(fixture.configDirectory, "builds")).bytes()).length;
+}
+
+test("fresh sessions reuse both bundles and invalidate on source, dependency and tool changes", async () => {
+  const fixture = await createFixture();
+  const root = fixture.configDirectory;
+  const styles = join(root, "styles");
+  const dependency = join(root, "node_modules", "xstate");
+  await mkdir(styles);
+  await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { xstate: "5" } }));
+  await mkdir(dependency, { recursive: true });
+  const css = join(styles, "theme.scss");
+  await writeFile(css, "red");
+  const first = await session(fixture);
+  const second = await session(fixture);
+  expect(await builds(fixture)).toBe(2);
+  expect(second).not.toBe(first);
+  const bundle = "ags-bundled-executable";
+  expect((await stat(join(first, bundle))).ino).not.toBe((await stat(join(second, bundle))).ino);
+  await writeFile(css, "tan");
+  await session(fixture);
+  expect(await builds(fixture)).toBe(4);
+  await writeFile(join(dependency, "index.js"), "export {};");
+  await session(fixture);
+  expect(await builds(fixture)).toBe(6);
+  await writeExecutable(join(dirname(root), "bin", "ags-bundle-runtime"), "#!/bin/sh\\nexit 0\\n");
+  await session(fixture);
+  expect(await builds(fixture)).toBe(8);
+});
+
+test("changes to symlinked entrypoints and external design tokens invalidate the pair", async () => {
+  const fixture = await createFixture();
+  const root = dirname(fixture.configDirectory);
+  const source = join(root, "project", ".config", "ags");
+  const shared = join(root, "project", "design-system");
+  await mkdir(source, { recursive: true });
+  await mkdir(shared);
+  const entry = join(source, "config-bundled.tsx");
+  const link = join(fixture.configDirectory, "config-bundled.tsx");
+  await rm(link);
+  await writeFile(entry, "before");
+  await symlink(entry, link);
+  await session(fixture);
+  await writeFile(entry, "after");
+  await session(fixture);
+  await writeFile(join(shared, "tokens.json"), "{}");
+  await session(fixture);
+  expect(await builds(fixture)).toBe(6);
+});
+
+test("incomplete builds and damaged caches are not reused", async () => {
+  const fixture = await createFixture();
+  fixture.environment.FAIL_ABOUT_THIS_PC = "1";
+  await session(fixture);
+  delete fixture.environment.FAIL_ABOUT_THIS_PC;
+  await session(fixture);
+  expect(await builds(fixture)).toBe(4);
+  const cache = join(fixture.environment.XDG_CACHE_HOME, "ags-session");
+  const entry = join(cache, "ags-bundled-executable");
+  await writeFile(entry, "corrupt");
+  const clean = await session(fixture);
+  expect(await builds(fixture)).toBe(6);
+  expect(await Bun.file(join(clean, "ags-bundled-executable")).text()).toContain("#!/usr/bin/env bash");
+  await rm(entry);
+  const evidence = join(fixture.runtimeDirectory, "evidence");
+  await writeFile(evidence, "untouched");
+  await symlink(evidence, entry);
+  await session(fixture);
+  expect(await builds(fixture)).toBe(8);
+  expect(await Bun.file(evidence).text()).toBe("untouched");
+});
+
+test("concurrent session requests publish one build and two isolated copies", async () => {
+  const fixture = await createFixture();
+  const processes = Array.from({ length: 2 }, () => Bun.spawn({
+    cmd: ["bash", publisher, "session"],
+    env: fixture.environment,
+    stdout: "pipe",
+  }));
+  expect(await Promise.all(processes.map((p) => p.exited))).toEqual([0, 0]);
+  expect(await builds(fixture)).toBe(2);
+  const paths = await Promise.all(processes.map((p) => new Response(p.stdout).text()));
+  expect(new Set(paths).size).toBe(2);
+});
 test("session publication owns immutable paths and artifact permissions", async () => {
   const fixture = await createFixture();
 

@@ -403,7 +403,7 @@ async function main() {
     if (arg !== "--run" && !/^--(?:model|thinking|seeds)=.+$/u.test(arg))
       throw Error("Unknown comparison argument");
   const options: ComparisonOptions = {
-    model: flags.get("--model") ?? "gpt-6-luna-fast",
+    model: flags.get("--model") ?? "gpt-6-luna",
     thinking: "max", seeds: Number(flags.get("--seeds") ?? 2), includeNative: true,
   };
   const thinking = flags.get("--thinking") ?? "max";

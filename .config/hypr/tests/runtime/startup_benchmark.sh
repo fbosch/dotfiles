@@ -136,6 +136,8 @@ run_recorder mark desktop-3 ags-component-host-main-complete 33.000000000
 run_recorder mark desktop-3 startup-actions-done 35.100000000
 run_recorder mark desktop-3 waybar-layer-mapped 999.000000000
 printf '9.0\n' >"$campaign/run-1/login"
+printf '9.1\n' >"$campaign/run-1/hyprland"
+printf '9.3\n' >"$campaign/run-1/compositor-process"
 report="$(run_recorder report)"
 grep -Fq 'Callback to desktop ready: 2000.00 [1000.00, 3000.00] (n=3)' <<<"$report"
 grep -Fq 'Login to desktop ready: 2000.00' <<<"$report"
@@ -143,6 +145,28 @@ grep -Fq 'Lua CPU: plugins: 1.50' <<<"$report"
 grep -Fq 'AGS init: clock: 1.25' <<<"$report"
 grep -Fq 'Routing to sound script end: 5000.00' <<<"$report"
 grep -Fq 'AGS artifact preparation: 300.00' <<<"$report"
+grep -Fq 'UWSM service to compositor process: 200.00' <<<"$report"
+grep -Fq 'Compositor process to start callback: 700.00' <<<"$report"
+
+# Collect the first backend setup only, not subsequent display changes.
+fixture="$state_dir/backend"
+mkdir -p "$fixture/hypr/session" "$fixture/run-1"
+cp /proc/sys/kernel/random/boot_id "$fixture/run-1/boot-id"
+printf 'session\n' >"$fixture/run-1/session"
+cp "$campaign/run-1/"{compositor-start,ags-component-host-main-complete,workspace-routed} "$fixture/run-1/"
+cat >"$fixture/hypr/session/hyprland.log" <<'LOG'
+DEBUG @ 01:55:59.600000000 from aquamarine ]: Creating an Aquamarine backend!
+DEBUG @ 01:55:59.800000000 from aquamarine ]: Starting the Aquamarine backend!
+DEBUG @ 01:56:00.100000000 from aquamarine ]: drm: Modesetting HDMI-A-2 with 2560x1440@59.95Hz
+DEBUG @ 01:56:00.200000000 from aquamarine ]: drm: Modesetting DP-2 with 3440x1440@164.90Hz
+DEBUG @ 01:56:00.250000000 from aquamarine ]: backend: poll fd 13 for implementation headless
+DEBUG @ 01:56:03.250000000 from aquamarine ]: backend: poll fd 14 for session
+LOG
+XDG_RUNTIME_DIR="$fixture" luajit "$hypr_dir/benchmarks/desktop-timing.lua" collect "$fixture/run-1"
+backend_report="$(luajit "$hypr_dir/benchmarks/desktop-timing.lua" report "$fixture" 120)"
+grep -Fq 'Aquamarine: create-to-start: 200.00' <<<"$backend_report"
+grep -Fq 'Aquamarine: start-to-first-modeset: 300.00' <<<"$backend_report"
+grep -Fq 'Aquamarine: first-modeset-to-poll: 150.00' <<<"$backend_report"
 run_recorder arm desktop
 run_recorder begin bad-login 10.000000000
 run_recorder mark bad-login routing-failed 10.100000000
