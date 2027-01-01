@@ -156,6 +156,9 @@ test("benchmark details distinguish rebuilding from restoring a verified generat
   expect(miss).toContain("cache-hit=0\n");
   expect(miss).toMatch(/^cache\.rebuild-publication=\d+$/m);
   expect(hit).toContain("cache-hit=1\n");
+  for (const phase of ["entry", "finish"]) {
+    expect(hit).toMatch(new RegExp(`^boundary\\.bun-${phase}=\\d+\\.\\d+$`, "m"));
+  }
   for (const phase of ["traversal", "hashing", "verification", "publication"]) {
     expect(hit).toMatch(new RegExp(`^cache\\.${phase}=\\d+$`, "m"));
   }
@@ -353,6 +356,41 @@ printf '%s\n' "$generation" "$XDG_RUNTIME_DIR"`,
   expect(normalizedRuntimeDirectory).toBe(fixture.runtimeDirectory);
   expect(await Bun.file(generation).exists()).toBe(false);
 });
+
+for (const publish of [true, false]) {
+  test(`parallel launcher ${publish ? "releases the verified host" : "cancels a failed build"}`, async () => {
+    const fixture = await createFixture();
+    const root = dirname(fixture.configDirectory);
+    await mkdir(join(root, ".config"));
+    await symlink(fixture.configDirectory, join(root, ".config/ags"));
+    await symlink(dirname(publisher), join(fixture.configDirectory, "scripts"));
+    await writeExecutable(join(root, "bin", "ags-session-bootstrap"), `#!/usr/bin/env bash
+set -eu
+read -r signal
+[[ "$signal" == ready ]]
+flock -n "$XDG_RUNTIME_DIR/ags-runtime-artifacts.lock" true
+test -x "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR/ags-bundled-executable"
+touch "$HOME/imported"
+`);
+    await writeExecutable(join(root, "bin", "ags"), `#!/usr/bin/env bash
+if [[ "$1" == list ]]; then
+  [[ ! -f "$HOME/imported" ]] || echo ags-bundled
+  exit 0
+fi
+[[ "$PUBLISH" == true ]] || exit 1
+printf '%s\\n' '#!/usr/bin/env -S LD_PRELOAD=/fixture /fixture/gjs -m' > "\${@: -1}"
+chmod 700 "\${@: -1}"
+`);
+    const result = Bun.spawnSync({
+      cmd: ["timeout", "5s", "bash", resolve(dirname(publisher), "../start-daemons.sh")],
+      env: { ...fixture.environment, HOME: root, PUBLISH: String(publish) },
+    });
+    expect(result.exitCode).toBe(publish ? 0 : 1);
+    expect(await Bun.file(join(root, "imported")).exists()).toBe(publish);
+    const files = await readdir(fixture.runtimeDirectory);
+    expect(files.filter(name => name.startsWith("ags-runtime-session-"))).toEqual([]);
+  });
+}
 
 test("the host owner removes its generation after the host exits", async () => {
   const fixture = await createFixture();

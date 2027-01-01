@@ -276,7 +276,7 @@ mark() {
     local generation="${AGS_RUNTIME_ARTIFACT_GENERATION_DIR:-}" detail
     if [[ -n "$generation" && -f "$generation/cache-timing" && ! -L "$generation/cache-timing" ]]; then
       while IFS= read -r detail; do
-        if [[ "$detail" == cache.* || "$detail" == cache-hit=* ]]; then
+        if [[ "$detail" == cache.* || "$detail" == boundary.bun-* || "$detail" == artifact-end=* || "$detail" == cache-hit=* ]]; then
           record_details "$run_dir" ags "$detail"
         fi
       done <"$generation/cache-timing"

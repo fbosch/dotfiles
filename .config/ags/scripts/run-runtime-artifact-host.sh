@@ -33,10 +33,44 @@ stop_host() {
 	kill -KILL -- "-$host_pid" >/dev/null 2>&1 || true
 }
 
-trap 'cleanup_runtime_artifact_generation "$generation"' EXIT
-trap stop_host INT TERM
-setsid "$@" &
-host_pid=$!
+trap 'stop_host; exit 1' INT TERM
+ags_benchmark_stamp HOST_EXEC
+if [[ "$1" == --parallel ]]; then
+	# Keep the owner between the publisher and GTK so a failed publication
+	# never transfers generation ownership, even if the child dies early.
+	exec {gate}> >(exec setsid ags-session-bootstrap "$working_directory/scripts/session-bootstrap.js")
+	host_pid=$!
+	if ! read -r action bun_start bun_end artifact_end || [[ "$action" != ready ]]; then
+		exec {gate}>&-
+		stop_host
+		wait "$host_pid" || true
+		exit 1
+	fi
+	trap 'cleanup_runtime_artifact_generation "$generation"' EXIT
+	if [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]]; then
+		printf 'boundary.bun-start=%s\nboundary.bun-end=%s\nartifact-end=%s\n' \
+			"$bun_start" "$bun_end" "$artifact_end" >>"$generation/cache-timing" || true
+	fi
+	bundle="$generation/ags-bundled-executable"
+	IFS= read -r header <"$bundle"
+	if [[ "$header" == '#!/usr/bin/env -S LD_PRELOAD='*' -m' ]]; then
+		# A bootstrap crash must not bypass the owner's EXIT cleanup on SIGPIPE.
+		trap '' PIPE
+		printf 'ready\n' >&"$gate"
+		trap - PIPE
+		exec {gate}>&-
+	else
+		# A fresh build may still be AGS's shell wrapper, not an ES module.
+		exec {gate}>&-
+		wait "$host_pid" || true
+		setsid ags-bundle-runtime "$bundle" &
+		host_pid=$!
+	fi
+else
+	trap 'cleanup_runtime_artifact_generation "$generation"' EXIT
+	setsid "$@" &
+	host_pid=$!
+fi
 status=0
 wait "$host_pid" || status=$?
 stop_host

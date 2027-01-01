@@ -1,5 +1,7 @@
 #!/usr/bin/env -S ags run
 
+// Evaluate before the application modules so their top-level work is timed.
+import { bootTime, startupTiming } from "@/services/startup-timing";
 import "ags/gtk4/app";
 import {
 	startComponentHost,
@@ -23,19 +25,19 @@ function recordStartupBenchmarkAgsReady(failures: number): void {
 		const stateHome = configuredStateHome || `${GLib.get_home_dir()}/.local/state`;
 		if (!GLib.file_test(`${stateHome}/hypr-startup-benchmark/armed`, GLib.FileTest.EXISTS)) return;
 
-		// Match Hyprland's recorder clock so suspend time cannot skew the interval.
-		const [success, contents] = GLib.file_get_contents("/proc/uptime");
-		const uptime = success && contents
-			? /^([0-9]+)\.([0-9]+)/.exec(new TextDecoder().decode(contents))
-			: null;
-		if (!uptime) throw new Error("Could not read /proc/uptime");
-		const timestamp = `${uptime[1]}.${uptime[2].slice(0, 9).padEnd(9, "0")}`;
+		const uptime = bootTime();
+		if (!uptime) return;
+		const timestamp = uptime.padEnd(uptime.indexOf(".") + 10, "0");
 		const recorder = `${GLib.get_home_dir()}/.config/hypr/benchmarks/startup-recorder.sh`;
 		const marker = failures ? "ags-init-failed" : "ags-component-host-main-complete";
 		const details = [
 			`start=${GLib.getenv("HYPR_AGS_START") ?? ""}`,
 			`artifact-start=${GLib.getenv("HYPR_AGS_ARTIFACT_START") ?? ""}`,
 			`artifact-end=${GLib.getenv("HYPR_AGS_ARTIFACT_END") ?? ""}`,
+			...["LOCK_WAIT", "LOCK_HELD", "BUN_START", "BUN_END", "HOST_EXEC"].map(
+				key => `boundary.${key.toLowerCase().replace("_", "-")}=${GLib.getenv("HYPR_AGS_" + key) ?? ""}`,
+			),
+			...(startupTiming?.details ?? []),
 			...componentTimes,
 		];
 		GLib.spawn_command_line_async(
@@ -70,13 +72,14 @@ import "@/components/calendar/index.tsx";
 import "@/components/audio-mixer/index.tsx";
 import "@/components/pip-snap-preview.tsx";
 
+startupTiming?.mark("bundle-evaluation");
 configureAgsTaskbarIdentity();
 
 startComponentHost({
 	instanceName,
 	css: bundledCss,
 	onReady: recordStartupBenchmarkAgsReady,
-	onInitialized: GLib.getenv("HYPR_STARTUP_BENCHMARK_SESSION")
+	onInitialized: startupTiming
 		? (name, elapsedUs) => componentTimes.push(`component.${name}=${elapsedUs}`)
 		: undefined,
 	components: [

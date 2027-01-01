@@ -8,6 +8,10 @@ import {
   createComponentHostRequestHandler,
   type ComponentRequestHandler,
 } from "./component-host-router";
+import { startupTiming } from "./startup-timing";
+
+// The AGS app import initializes GTK before the component modules evaluate.
+startupTiming?.mark("gtk-and-host-imports");
 
 export interface ComponentModule {
   init: () => void;
@@ -42,9 +46,16 @@ export function startComponentHost({
     visibleUtilityComponent,
   });
 
+  startupTiming?.mark("host-setup");
+  // AGS normally applies this synchronously in app.start, before running GTK.
+  if (startupTiming && css) {
+    app.apply_css(css, false);
+    startupTiming.mark("css");
+  }
   app.start({
-    css,
+    css: startupTiming ? undefined : css,
     main() {
+      startupTiming?.mark("app-start-to-main");
       console.log(`[${instanceName}] Initializing components...`);
       let failures = 0;
       for (const componentFactory of componentFactories) {

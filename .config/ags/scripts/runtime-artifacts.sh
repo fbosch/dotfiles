@@ -147,7 +147,14 @@ build_executable_artifact() {
     [[ -f "$output" && -x "$output" ]]
 }
 
-
+# Match the recorder's boot clock across Bash, Bun and GJS, including suspend.
+ags_benchmark_stamp() {
+    [[ -n "${HYPR_STARTUP_BENCHMARK_SESSION:-}" ]] || return 0
+    local stamp
+    if read -r stamp _ </proc/uptime; then
+        export "HYPR_AGS_$1=$stamp"
+    fi
+}
 session_cache() {
     bun --no-env-file --no-install "$RUNTIME_ARTIFACTS_SCRIPT_DIR/session-cache.ts" \
         "$AGS_CONFIG_DIR" "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" "$1"
@@ -185,9 +192,21 @@ publish_runtime_artifacts_impl() {
         return 0
     fi
 
+    # Only the session launcher supplies a hook. The generation is private and
+    # its paths are fixed, but no host may read it until publication succeeds.
+    if [[ -n "${2:-}" ]]; then
+        "$2" "$3" || {
+            cleanup_runtime_artifacts
+            runtime_artifact_fail "Failed to start the AGS runtime"
+            return 1
+        }
+    fi
+
     local cache_key=""
     if [[ "$mode" == session && -f "$AGS_ABOUT_THIS_PC_CONFIG_PATH" ]]; then
+        ags_benchmark_stamp BUN_START
         cache_key="$(session_cache "")" || cache_key=""
+        ags_benchmark_stamp BUN_END
         if [[ "$cache_key" == hit ]]; then
             RUNTIME_ARTIFACT_BUNDLED_HOST_READY=true
             return 0
@@ -245,17 +264,19 @@ publish_runtime_artifacts() {
     require_private_runtime_directory || return 1
     prepare_runtime_lock "$XDG_RUNTIME_DIR/ags-runtime-artifacts.lock" || return 1
     exec {lock_fd}<>"$RUNTIME_LOCK_PATH"
+    ags_benchmark_stamp LOCK_WAIT
     if ! flock -w 30 "$lock_fd"; then
         exec {lock_fd}>&-
         runtime_artifact_fail "Timed out waiting for the runtime artifact publication lock"
         return 1
     fi
+    ags_benchmark_stamp LOCK_HELD
     for variable in "${selection_variables[@]}"; do
         previous_values["$variable"]="${!variable-}"
         previous_presence["$variable"]="${!variable+x}"
     done
 
-    publish_runtime_artifacts_impl "$mode"
+    publish_runtime_artifacts_impl "$mode" "${2:-}" "$lock_fd"
     status=$?
     if [[ "$status" -eq 0 && "$mode" == "bundle" ]]; then
         if ! prune_superseded_bundle_generations "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR"; then

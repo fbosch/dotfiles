@@ -159,7 +159,17 @@ local phases = {
 	{ "Callback to AGS launcher", "compositor-start", "ags-start" },
 	{ "AGS checks and startup lock", "ags-start", "ags-artifact-start" },
 	{ "AGS artifact preparation", "ags-artifact-start", "ags-artifact-end" },
-	{ "AGS launch through component init", "ags-artifact-end", "ags-component-host-main-complete" },
+	{ "AGS shell: validate and open lock", "ags-artifact-start", "ags-boundary.lock-wait" },
+	{ "AGS shell: acquire lock", "ags-boundary.lock-wait", "ags-boundary.lock-held" },
+	{ "AGS shell: prepare generation", "ags-boundary.lock-held", "ags-boundary.bun-start" },
+	{ "AGS Bun: spawn to script entry", "ags-boundary.bun-start", "ags-boundary.bun-entry" },
+	{ "AGS Bun: script body", "ags-boundary.bun-entry", "ags-boundary.bun-finish" },
+	{ "AGS Bun: finish to shell return", "ags-boundary.bun-finish", "ags-boundary.bun-end" },
+	{ "AGS shell: finalize and unlock", "ags-boundary.bun-end", "ags-artifact-end" },
+	{ "AGS publication to component init", "ags-artifact-end", "ags-component-host-main-complete" },
+	{ "AGS shell: host wrapper", "ags-artifact-end", "ags-boundary.host-exec" },
+	{ "AGS runtime: spawn to bundle entry", "ags-boundary.host-exec", "ags-boundary.gjs-entry" },
+	{ "AGS runtime: spawn to bootstrap", "ags-boundary.host-exec", "ags-boundary.bootstrap-entry" },
 	{ "Callback to AGS ready", "compositor-start", "ags-component-host-main-complete" },
 	{ "Callback to Waybar mapped", "compositor-start", "waybar-layer-mapped" },
 	{ "Waybar request to layer", "waybar-request", "waybar-layer-mapped" },
@@ -221,6 +231,7 @@ local function report(campaign, timeout)
 		table.sort(keys)
 		for _, name in ipairs(keys) do
 			local component = name:match("^ags%-component%.(.+)")
+			local launch = name:match("^ags%-launch%.(.+)")
 			local cache = name:match("^ags%-cache%.(.+)")
 			local wall = name:match("^config%-wall%.(.+)")
 			local cpu = name:match("^config%-(.+)")
@@ -229,6 +240,8 @@ local function report(campaign, timeout)
 				sample("Aquamarine: " .. backend, values[name] * 1000)
 			elseif component then
 				sample("AGS init: " .. component, values[name] / 1000)
+			elseif launch then
+				sample("AGS launch: " .. launch, values[name] / 1000)
 			elseif cache then
 				sample("AGS cache: " .. cache, values[name] / 1000)
 			elseif wall then

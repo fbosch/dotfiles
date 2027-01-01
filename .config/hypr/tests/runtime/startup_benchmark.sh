@@ -124,8 +124,10 @@ run_recorder begin current-session 8.000000000
 run_recorder mark desktop-1 workspace-routed 10.250000000 start=10.1
 run_recorder begin desktop-1 10.000000000 begin=9.80 end=9.95 plugins=1.500 wall.plugins=10
 mkdir "$state_dir/generation"
-printf '%s\n' cache-hit=1 cache.traversal=12500 cache.hashing=18250 cache.verification=5100 cache.publication=750 >"$state_dir/generation/cache-timing"
-AGS_RUNTIME_ARTIFACT_GENERATION_DIR="$state_dir/generation" run_recorder mark desktop-1 ags-component-host-main-complete 11.000000000 component.clock=1250 artifact-start=10.3 artifact-end=10.6
+printf '%s\n' cache-hit=1 boundary.bun-entry=10.4 boundary.bun-finish=10.5 cache.traversal=12500 cache.hashing=18250 cache.verification=5100 cache.publication=750 >"$state_dir/generation/cache-timing"
+AGS_RUNTIME_ARTIFACT_GENERATION_DIR="$state_dir/generation" run_recorder mark desktop-1 ags-component-host-main-complete 11.000000000 component.clock=1250 artifact-start=10.3 artifact-end=10.6 \
+  boundary.lock-wait=10.31 boundary.lock-held=10.33 boundary.bun-start=10.35 boundary.bun-end=10.57 \
+  boundary.host-exec=10.62 boundary.bootstrap-entry=10.72 boundary.gjs-entry=10.8 launch.bundle-evaluation=42500 launch.css=2500 launch.app-start-to-main=14000
 run_recorder begin desktop-2 20.000000000
 run_recorder mark desktop-2 ags-component-host-main-complete 21.000000000
 run_recorder mark desktop-2 workspace-routed 22.000000000
@@ -147,6 +149,14 @@ grep -Fq 'AGS init: clock: 1.25' <<<"$report"
 grep -Fq 'Routing to sound script end: 5000.00' <<<"$report"
 grep -Fq 'AGS artifact preparation: 300.00' <<<"$report"
 grep -Fq 'run-1: AGS cache hit' <<<"$report"
+grep -Fq 'AGS shell: acquire lock: 20.00' <<<"$report"
+grep -Fq 'AGS Bun: spawn to script entry: 50.00' <<<"$report"
+grep -Fq 'AGS Bun: finish to shell return: 70.00' <<<"$report"
+grep -Fq 'AGS runtime: spawn to bootstrap: 100.00' <<<"$report"
+grep -Fq 'AGS runtime: spawn to bundle entry: 180.00' <<<"$report"
+grep -Fq 'AGS launch: bundle-evaluation: 42.50' <<<"$report"
+grep -Fq 'AGS launch: css: 2.50' <<<"$report"
+grep -Fq 'AGS launch: app-start-to-main: 14.00' <<<"$report"
 grep -Fq 'AGS cache: traversal: 12.50 [12.50, 12.50] (n=1)' <<<"$report"
 grep -Fq 'AGS cache: hashing: 18.25' <<<"$report"
 grep -Fq 'AGS cache: verification: 5.10' <<<"$report"

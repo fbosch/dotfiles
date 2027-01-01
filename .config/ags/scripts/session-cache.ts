@@ -17,6 +17,15 @@ import {
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+function bootTime() {
+  try {
+    return readFileSync("/proc/uptime", "utf8").split(" ")[0];
+  } catch {
+    return undefined;
+  }
+}
+
+const bunEntry = process.env.HYPR_STARTUP_BENCHMARK_SESSION ? bootTime() : undefined;
 const names = ["ags-bundled-executable", "ags-about-this-pc-executable"];
 const uid = userInfo().uid;
 
@@ -152,6 +161,10 @@ function cacheTiming(generation: string, rebuilding: boolean) {
   function finish(hit?: boolean) {
     if (!enabled) return;
     if (hit !== undefined) samples.push(`cache-hit=${Number(hit)}`);
+    if (!rebuilding && bunEntry) {
+      const end = bootTime();
+      if (end) samples.push(`boundary.bun-entry=${bunEntry}`, `boundary.bun-finish=${end}`);
+    }
     try {
       appendFileSync(join(generation, "cache-timing"), samples.join("\n") + "\n", { mode: 0o600 });
     } catch {

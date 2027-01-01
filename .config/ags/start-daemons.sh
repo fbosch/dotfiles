@@ -84,6 +84,18 @@ release_start_lock() {
     exec {fd}>&-
 }
 
+start_session_runtime() {
+    local publication_fd="$1"
+    command -v ags-session-bootstrap >/dev/null 2>&1 || return 0
+    # Neither lock may be inherited by the long-lived owner. EOF cancels startup.
+    exec {ready_fd}> >(
+        exec {startup_lock_fd}>&- {publication_fd}>&-
+        exec "$AGS_CONFIG_DIR/scripts/run-runtime-artifact-host.sh" \
+            "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" "$AGS_CONFIG_DIR" --parallel
+    ) || return 1
+    pid=$!
+}
+
 # ============================================================================
 # Main Function
 # ============================================================================
@@ -153,7 +165,12 @@ main() {
         read -r HYPR_AGS_ARTIFACT_START _ </proc/uptime
         export HYPR_AGS_ARTIFACT_START
     fi
-    if ! publish_runtime_artifacts session; then
+    local pid ready_fd=""
+    if ! publish_runtime_artifacts session start_session_runtime; then
+        if [[ -n "$ready_fd" ]]; then
+            exec {ready_fd}>&-
+            wait "$pid" 2>/dev/null || true
+        fi
         release_start_lock "$startup_lock_fd"
         log "${RED}✗${NC} $RUNTIME_ARTIFACT_ERROR"
         return 1
@@ -165,12 +182,23 @@ main() {
         read -r HYPR_AGS_ARTIFACT_END _ </proc/uptime
         export HYPR_AGS_ARTIFACT_END
     fi
-    if [[ "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY" == "true" ]]; then
+    if [[ -n "$ready_fd" ]]; then
+        if ! (printf 'ready %s %s %s\n' "${HYPR_AGS_BUN_START:-}" "${HYPR_AGS_BUN_END:-}" \
+            "${HYPR_AGS_ARTIFACT_END:-}" >&"$ready_fd"); then
+            exec {ready_fd}>&-
+            cleanup_runtime_artifacts
+            release_start_lock "$startup_lock_fd"
+            log "AGS runtime exited before publication"
+            return 1
+        fi
+        exec {ready_fd}>&-
+    elif [[ "$RUNTIME_ARTIFACT_BUNDLED_HOST_READY" == "true" ]]; then
         (exec {startup_lock_fd}>&-; exec "$AGS_CONFIG_DIR/scripts/run-runtime-artifact-host.sh" \
             "$AGS_RUNTIME_ARTIFACT_GENERATION_DIR" \
             "$AGS_CONFIG_DIR" \
             ags-bundle-runtime \
             "$AGS_BUNDLED_EXECUTABLE_PATH") &
+        pid=$!
     else
         # compatibility: remove after ags-bundle-runtime is deployed on every host.
         (exec {startup_lock_fd}>&-; exec "$AGS_CONFIG_DIR/scripts/run-runtime-artifact-host.sh" \
@@ -179,8 +207,8 @@ main() {
             ags \
             run \
             "$BUNDLED_CONFIG") &
+        pid=$!
     fi
-    local pid=$!
     pid_identity="$(process_identity "$pid")"
     
     # Wait for initialization
