@@ -203,14 +203,27 @@ mkdir -p \
 
 commands_file="$state_dir/commands"
 mkdir -p "$state_dir/home/.local/state/hypr-startup-benchmark"
-touch "$state_dir/home/.local/state/hypr-startup-benchmark/armed"
+printf 'desktop\n' >"$state_dir/home/.local/state/hypr-startup-benchmark/armed"
 HYPR_DIR="$hypr_dir" COMMANDS_FILE="$commands_file" HOME="$state_dir/home" \
   XDG_RUNTIME_DIR="$runtime_dir" XDG_STATE_HOME="$state_dir/home/.local/state" \
   HYPRLAND_INSTANCE_SIGNATURE="login-lua" luajit - <<'LUA'
 local root = assert(os.getenv("HYPR_DIR"))
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
 local events = {}
+package.loaded["lib.system"] = { hostname = function() return "rvn-pc" end }
+local function monitor(name)
+  local wide = name == "DP-2"
+  return { name = name, enabled = true, focused = wide, active_workspace = {name = wide and "2" or "1"},
+    x = 0, y = 0, width = 3440, height = 1440, scale = 1 }
+end
 hl = {
+  get_monitor = monitor,
+  get_workspace = function(name)
+    if name == "1" or name == "2" then
+      return { monitor = monitor(name == "1" and "HDMI-A-2" or "DP-2") }
+    end
+  end,
+  get_cursor_pos = function() return { x = 1720, y = 720 } end,
   exec_cmd = function(command)
     local file = assert(io.open(assert(os.getenv("COMMANDS_FILE")), "a"))
     file:write(command, "\n")
@@ -241,6 +254,9 @@ LUA
 [[ "$(head -n 1 "$commands_file")" == *"startup-recorder.sh' 'begin' 'login-lua'"* ]]
 grep -Fq "startup-recorder.sh' 'mark' 'login-lua' 'waybar-layer-mapped'" "$commands_file"
 grep -Fq "/runtime/session/app.sh session env HYPR_STARTUP_BENCHMARK_SESSION='login-lua' ~/.config/ags/start-daemons.sh" "$commands_file"
+grep -Fq "startup-recorder.sh' 'mark' 'login-lua' 'workspace-routed'" "$commands_file"
+grep -Fq "HYPR_STARTUP_BENCHMARK_SESSION='login-lua' " "$commands_file"
+[[ "$(grep -c 'startup-desktop-ready.sh' "$commands_file")" == 1 ]]
 grep -Fq 'runtime/desktop/waybar-monitor.sh' "$commands_file"
 grep -Fq "waybar-monitor.sh' 'layer-opened'" "$commands_file"
 grep -Fq "waybar-monitor.sh' 'layer-closed'" "$commands_file"
@@ -256,6 +272,7 @@ local root = assert(os.getenv("HYPR_DIR"))
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
 local events = {}
 hl = {
+  get_monitor = function() return nil end,
   exec_cmd = function(command)
     local file = assert(io.open(assert(os.getenv("COMMANDS_FILE")), "a"))
     file:write(command, "\n")
@@ -290,6 +307,7 @@ package.preload["benchmarks.startup-recorder"] = function()
 end
 local events = {}
 hl = {
+  get_monitor = function() return nil end,
   exec_cmd = function(command)
     local file = assert(io.open(assert(os.getenv("COMMANDS_FILE")), "a"))
     file:write(command, "\n")
@@ -325,6 +343,7 @@ package.preload["benchmarks.startup-recorder"] = function()
 end
 local events = {}
 hl = {
+  get_monitor = function() return nil end,
   exec_cmd = function(command)
     if command == "benchmark-command" then error("simulated dispatch failure") end
     local file = assert(io.open(assert(os.getenv("COMMANDS_FILE")), "a"))

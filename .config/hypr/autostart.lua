@@ -67,10 +67,10 @@ if benchmark_armed then
 end
 
 local waybar_monitor = paths.runtime_script("desktop/waybar-monitor.sh")
-local ready_command = paths.runtime_script("startup/startup-desktop-ready.sh")
+local sound_command = paths.runtime_script("startup/startup-desktop-ready.sh")
 local desktop_timing = benchmark_armed and startup_benchmark.desktop and startup_benchmark.desktop()
 if desktop_timing then
-	ready_command = startup_benchmark.wrap_ags_command(ready_command)
+	sound_command = startup_benchmark.wrap_ags_command(sound_command)
 end
 
 local wallpaper_command = "bun ~/.config/vicinae/extensions/local-wallpaper/src/restore-wallpaper.ts"
@@ -91,7 +91,7 @@ local commands = {
 	),
 	session(ags_command),
 	background(paths.runtime_script("desktop/night-light.sh") .. " daemon"),
-	ready_command,
+	sound_command,
 }
 
 local function start_wallpaper()
@@ -125,6 +125,17 @@ local function notify_waybar_monitor(event)
 	pcall(hl.exec_cmd, command_util.line(waybar_monitor, event) .. " >/dev/null 2>&1")
 end
 
+local mark_routing
+local function finish_routing(success)
+	if mark_routing then
+		record_benchmark(function()
+			return mark_routing(success)
+		end)
+	end
+end
+
+local route = host == "rvn-pc" and require("lib.startup_routing")(finish_routing)
+
 hl.on("hyprland.start", function()
 	if not claim_autostart() then
 		return
@@ -133,6 +144,17 @@ hl.on("hyprland.start", function()
 		record_benchmark(startup_benchmark.begin)
 	end
 	run_commands()
+	if desktop_timing then
+		local ok, mark = pcall(startup_benchmark.start_routing)
+		if ok then
+			mark_routing = mark
+		end
+	end
+	if route then
+		route()
+	else
+		finish_routing(true)
+	end
 end)
 
 hl.on("layer.opened", function(layer)

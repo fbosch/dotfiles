@@ -6,6 +6,7 @@ local monitor_role = require("lib.monitor_role")
 local host = system.hostname()
 
 if host == "rvn-pc" then
+	hl.config({ cursor = { default_monitor = monitor_role.name_for(monitor_role.ultrawide) } })
 	hl.monitor({
 		output = monitor_role.name_for(monitor_role.ultrawide),
 		mode = "3440x1440@164.90",

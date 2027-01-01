@@ -98,6 +98,13 @@ function recorder.finish_config()
 	end
 end
 
+function recorder.start_routing()
+	local started = timestamp()
+	return function(success)
+		return command("mark", success and "workspace-routed" or "routing-failed") .. " " .. quote("start=" .. started)
+	end
+end
+
 function recorder.mark_wallpaper()
 	return command("mark", "wallpaper-mapped")
 end

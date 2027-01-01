@@ -5,6 +5,10 @@ describe("session autostart", function()
 	it("starts the wallpaper first and scopes desktop workers to the session", function()
 		local modules = {
 			["lib.wallpaper"] = { startup = function() end },
+			["lib.startup_routing"] = function()
+				-- The ultrawide has not appeared, so routing never calls back.
+				return function() end
+			end,
 			["lib.command"] = {
 				line = function(value)
 					return value
@@ -48,6 +52,7 @@ describe("session autostart", function()
 		assert(loadfile(config_dir .. "/autostart.lua", "t", env))()
 		events["hyprland.start"]()
 		local wallpaper = commands[1]
+		assert.is_truthy(table.concat(commands, "\n"):find("startup/startup-desktop-ready.sh", 1, true))
 		assert.matches("^systemd%-run %-%-user %-%-scope ", wallpaper)
 		assert.is_truthy(wallpaper:find("--slice=session.slice", 1, true))
 		assert.is_nil(wallpaper:find("--property=After=graphical-session.target", 1, true))
