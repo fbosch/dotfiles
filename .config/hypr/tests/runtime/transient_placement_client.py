@@ -17,7 +17,8 @@ def bind(name, args, result=None):
     return fn
 
 
-bind("g_set_prgname", [ctypes.c_char_p])(b"transient-probe")
+set_program = bind("g_set_prgname", [ctypes.c_char_p])
+set_program(b"transient-probe")
 bind("gtk_init", [])()
 new_window = bind("gtk_window_new", [], pointer)
 set_title = bind("gtk_window_set_title", [pointer, ctypes.c_char_p])
@@ -29,27 +30,31 @@ destroy = bind("gtk_window_destroy", [pointer])
 iterate = bind("g_main_context_iteration", [pointer, ctypes.c_int], ctypes.c_int)
 windows = {}
 print("ready", flush=True)
-while True:
-    while iterate(None, False):
-        pass
-    if not select.select([sys.stdin], [], [], 0.01)[0]:
-        continue
-    line = sys.stdin.readline()
-    if not line:
-        break
-    command = json.loads(line)
-    if command["action"] == "open":
-        window = new_window()
-        windows[command["title"]] = window
-        set_title(window, command["title"].encode())
-        set_size(window, command.get("width", 60), command.get("height", 40))
-        set_decorated(window, False)
-        if command.get("parent"):
-            set_parent(window, windows[command["parent"]])
-        present(window)
-    elif command["action"] == "close":
-        destroy(windows.pop(command["title"]))
-    elif command["action"] == "stop":
-        break
+# TextIOWrapper can prefetch the next command and leave select waiting on an empty pipe.
+with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as commands:
+    while True:
+        while iterate(None, False):
+            pass
+        if not select.select([commands], [], [], 0.01)[0]:
+            continue
+        line = commands.readline()
+        if not line:
+            break
+        command = json.loads(line)
+        if command["action"] == "open":
+            # GTK reads the Wayland app ID from the program name when mapping the toplevel.
+            set_program((command.get("app_id") or "transient-probe").encode())
+            window = new_window()
+            windows[command["title"]] = window
+            set_title(window, command["title"].encode())
+            set_size(window, command.get("width", 60), command.get("height", 40))
+            set_decorated(window, False)
+            if command.get("parent"):
+                set_parent(window, windows[command["parent"]])
+            present(window)
+        elif command["action"] == "close":
+            destroy(windows.pop(command["title"]))
+        elif command["action"] == "stop":
+            break
 for window in windows.values():
     destroy(window)

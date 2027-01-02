@@ -1,17 +1,32 @@
 # Native transient placement
 
-`rules/init.lua` registers `rules.transient_placement`. Parent-relative sizing
-requires `transient-placement` 0.2.0. Validate plugin changes in isolation
-before loading them in production.
+`rules/init.lua` registers `rules.transient_placement`. Automatic placement
+and work-area constraints require `transient-placement` 0.3.0.
+
+## Parent selection and sizing
+
+The plugin centers a newly floating child on its declared parent, even
+without an application rule. A hidden, unmapped, or unresolved declared
+parent blocks placement. The plugin never substitutes the focused window
+for a declared parent. Explicit position, centering, and fullscreen rules
+take precedence.
+
+The plugin uses the part of the parent inside the destination workspace's
+floating work area. This excludes reserved space and floating gaps. With
+no overlap, Hyprland handles placement. Otherwise the plugin leaves 24
+logical pixels on each side. A visible area of 520 × 380 fits a 472 × 332
+popup. Smaller children keep their sizes. Minimum sizes take priority,
+and axes of 48 pixels or less get no padding. The plugin does not restrict
+later resizing.
 
 ## Configuration ownership
 
-`rules/transient_placement.lua` defines the parent-child relationships.
-The floating rules in that module, `rules/init.lua`, and `gaming/rules.lua`
-match by `class` and, where needed, `title` so apps can choose their own
-sizes. Hyprland predicts a tiled size before it sets `initial_class` and
-`initial_title`. The plugin centers each child over its parent during the
-first floating layout.
+Add an entry to `relationships` in `rules/transient_placement.lua` only
+when a window needs an early floating rule, custom effects, or focus
+inference. The module generates both the Hyprland rules and the native
+policy. Early rules match `class` and `title` before Hyprland predicts a
+tiled size. Zen popups default to 730 × 900 because Zen accepted a
+work-area-sized suggestion for Bitwarden. Other entries use native sizes.
 
 The adapter in `plugins/transient_placement.lua` loads the path from
 `HYPR_TRANSIENT_PLACEMENT_PLUGIN`. It configures the plugin only after
@@ -19,28 +34,18 @@ The adapter in `plugins/transient_placement.lua` loads the path from
 waits for the scheduled config parse. Loading or configuration errors report
 that the policy was not applied; there is no late-placement fallback.
 
+For example, this entry in `relationships` lets the plugin infer that Nemo
+launched Loupe when Loupe doesn't declare a parent:
+
 ```lua
-hl.plugin.transient_placement.configure({
-  {
-    parent_class = "nemo",
-    child_class = "org.gnome.Loupe",
-    infer_focused_parent = true,
-    no_anim = true,
-  },
-})
+{ parent = "nemo", child = "org.gnome.Loupe" },
 ```
 
-Classes are exact strings. The child matches its initial class and title.
-`child_title_prefixes` restricts that title to the supplied prefixes; an omitted
-or empty list allows any title. Focus inference and animation suppression are
-opt-in per relationship. `configure({})` disables placement. Each successful
-configuration replaces the previous policy rather than adding listeners.
-
-A declared parent is authoritative. If it does not match the configured
-relationship, the plugin must not choose a focused window instead. When no
-parent is declared, an opted-in relationship can use the focused mapped window
-captured before the child receives focus. This remains an inference, not proof
-that the focused window launched the child.
+Use `titles` for exact early title matches or `prefixes` for titles with
+variable suffixes. The native inference selector treats both lists as
+initial-title prefixes. Use `effects` for extra Hyprland window properties.
+A successful registration replaces the policy. Passing `configure({})`
+disables both automatic placement and inference.
 
 The tested browser popups, Obsidian Settings, and Nemo-launched viewers did not
 declare parents. Obsidian's Community plugins catalogue opens inside Settings,
@@ -99,10 +104,9 @@ to `libtransient-placement.so`, and `TEST_GTK_LIBRARY` to an installed GTK4
 `libgtk-4.so.1`. It uses private HOME/XDG directories, checks the instance PID
 and signature before mutations, and stops the compositor and fixture on exit.
 
-Single-output validation passed against Hyprland `5a78b5e`: 11 first-placement
-and lifecycle cases, six rejected malformed configurations, and registration
-through the Lua adapter. Matching native build and policy tests passed,
-as did focused Lua tests and Lua quality checks. The user confirmed that
-real-app placement appears to work after activation. Dedicated multi-monitor
-and XWayland acceptance remain unverified. The full `devenv test` run failed
-in five tests outside this change.
+Nested Hyprland `11cbc6c` passed 32 placement and lifecycle cases with
+`transient-placement` 0.3.0. GTK fixtures exercised all seven relationships,
+unlisted and nested children, explicit placement, reloads, and a second
+headless output with reserved space and a partially off-screen parent.
+The probe also checked six invalid configurations. These are synthetic
+Wayland tests, not XWayland or real application tests.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in single-output probe; every mutation targets a verified private instance."""
+"""Private Hyprland placement probe with a nested Wayland and a headless output."""
 import json
 import os
 import select
@@ -36,7 +36,13 @@ config = root / "config/hyprland.lua"
 opened = root / "opened.log"
 config.write_text(
     "hl.monitor({output='',mode='preferred',position='0x0',scale=1})\n"
-    "hl.config({animations={enabled=false},input={follow_mouse=0}})\n"
+    "hl.monitor({output='TP-SECOND',mode='1280x900@60',position='4000x100',scale=1,reserved={top=40,left=20}})\n"
+    "hl.config({general={float_gaps=0},animations={enabled=false},input={follow_mouse=0},"
+    "misc={new_float_force_onscreen=0}})\n"
+    "hl.window_rule({match={title='^Edge$'},float=true,size='520 380',move='0 0'})\n"
+    "hl.window_rule({match={title='^Owner-.*$'},float=true,size='520 380',move='100 80'})\n"
+    "hl.window_rule({match={title='^Partial$'},float=true,size='520 380',move='1000 640'})\n"
+    "hl.window_rule({match={title='^Auto-explicit$'},float=true,move='45 70'})\n"
     "hl.window_rule({match={initial_title='^Parent-A$'},float=true,size='520 380',move='100 80'})\n"
     "hl.window_rule({match={initial_title='^Parent-B$'},float=true,size='500 350',move='650 80'})\n"
     "hl.window_rule({match={initial_title='^Child-.*$'},float=true,size='240 140'})\n"
@@ -45,7 +51,7 @@ config.write_text(
     "hl.window_rule({match={title='^Native-.*$'},float=true})\n"
     "hl.window_rule({match={initial_title='^Child-explicit$'},move='30 40'})\n"
     "hl.on('window.open',function(w)\n"
-    " if w.initial_title and (w.initial_title:match('^Child%-') or w.initial_title:match('^Native%-')) then\n"
+    " if w.initial_title then\n"
     f"  local f=assert(io.open({json.dumps(str(opened))},'a'))\n"
     "  f:write(w.initial_title,'|',w.at.x,'|',w.at.y,'|',w.size.x,'|',w.size.y,'\\n'); f:close()\n"
     " end\n"
@@ -135,17 +141,20 @@ def initial(title):
     raise AssertionError("no first-open geometry for " + title)
 
 
-def child(title, parent=None, centered_on=None, *, requested=(60, 40), expected_size=(240, 140)):
-    lua("hl.config({animations={enabled=" + ("true" if centered_on else "false") + "}})")
-    command(action="open", title=title, parent=parent, width=requested[0], height=requested[1])
+def child(title, parent=None, centered_on=None, *, requested=(60, 40), expected_size=(240, 140),
+          bounds=None, app_id=None):
+    animate = centered_on and title.startswith("Child-")
+    lua("hl.config({animations={enabled=" + ("true" if animate else "false") + "}})")
+    command(action="open", title=title, parent=parent, width=requested[0], height=requested[1], app_id=app_id)
     current = window(title)
+    if app_id:
+        assert current["initialClass"] == app_id, current
     geometry = initial(title)
     if centered_on:
         owner = window(centered_on)
-        expected = [
-            owner["at"][0] + (owner["size"][0] - current["size"][0]) / 2,
-            owner["at"][1] + (owner["size"][1] - current["size"][1]) / 2,
-        ]
+        x, y, width, height = bounds or (*owner["at"], *owner["size"])
+        expected = [x + (width - expected_size[0]) / 2, y + (height - expected_size[1]) / 2]
+        assert current["monitor"] == owner["monitor"], (title, current, owner)
         assert all(abs(a - b) <= 1 for a, b in zip(geometry[:2], expected, strict=True)), (title, geometry, expected)
         assert all(abs(a - b) <= 1 for a, b in zip(current["at"], expected, strict=True)), (title, current, expected)
         assert geometry[2:] == list(expected_size), (title, geometry, expected_size)
@@ -181,7 +190,7 @@ try:
     call("plugin", "load", str(plugin))
     lua("assert(hl.plugin.transient_placement.configure({}))")
     monitors = json.loads(call("-j", "monitors"))
-    assert len(monitors) == 1 and monitors[0]["width"] >= 900 and monitors[0]["height"] >= 600
+    assert len(monitors) == 1 and monitors[0]["width"] >= 650 and monitors[0]["height"] >= 500, monitors
     display = next(p for p in root.glob("wayland-*") if p.is_socket())
     fixture = subprocess.Popen(
         [sys.executable, str(Path(__file__).with_name("transient_placement_client.py"))],
@@ -279,10 +288,62 @@ try:
     lua("package.path=" + json.dumps(config_root + "/?.lua;" + config_root + "/?/init.lua;") +
         "..package.path;assert(require('rules.transient_placement').register())")
     print("PASS Lua adapter configures the actual native API", flush=True)
+    # Use the real Lua selectors without relying on any installed desktop application.
+    for owner_class, app_id, title in [
+        ("app.zen_browser.zen", "app.zen_browser.zen-popup", "Zen Browser"),
+        ("helium", "helium-popup", "Helium"),
+        ("nemo", "zenity", "Confirm"),
+        ("nemo", "org.gnome.FileRoller", "Archive"),
+        ("nemo", "org.gnome.Loupe", "Image"),
+        ("md.obsidian.Obsidian", "md.obsidian.Obsidian", "Settings - Test"),
+        ("md.obsidian.Obsidian", "md.obsidian.Obsidian", "Community plugins - Test"),
+        ("limo", "limo", "Install Mod"),
+        ("limo", "limo", "Edit Prefix"),
+    ]:
+        owner = "Owner-" + title
+        command(action="open", title=owner, app_id=owner_class)
+        assert window(owner)["initialClass"] == owner_class
+        focus(owner)
+        child(title, centered_on=owner, app_id=app_id, requested=(360, 240),
+              expected_size=(472, 332) if title == "Zen Browser" else (360, 240))
+        command(action="close", title=owner)
+    print("PASS all seven Lua relationships", flush=True)
+    focus("Parent-B")
+    child("Auto-declared", parent="Parent-A", centered_on="Parent-A",
+          requested=(700, 500), expected_size=(472, 332))
+    command(action="open", title="Auto-owner", parent="Parent-A", width=360, height=240)
+    assert window("Auto-owner")["size"] == [360, 240]
+    child("Auto-nested", parent="Auto-owner", centered_on="Auto-owner",
+          requested=(700, 500), expected_size=(312, 192))
+    command(action="close", title="Auto-owner")
+    explicit = child("Auto-explicit", parent="Parent-A", requested=(300, 180))
+    assert explicit == [45, 70, 300, 180], explicit
+    lua("assert(hl.plugin.transient_placement.configure({}))")
+    disabled = child("Auto-disabled", parent="Parent-A", requested=(550, 410))
+    assert disabled[2:] == [550, 410], disabled
+    lua("assert(require('rules.transient_placement').register())")
+
+    call("output", "create", "headless", "TP-SECOND")
+    outputs = json.loads(call("-j", "monitors"))
+    second = next((m for m in outputs if m["name"] == "TP-SECOND"), None)
+    assert second and [second["x"], second["y"], second["width"]] == [4000, 100, 1280], outputs
+    assert second["reserved"] == [20, 40, 0, 0], second
+    call("dispatch", "hl.dsp.focus({monitor='TP-SECOND'})")
+    command(action="open", title="Edge", width=520, height=380)
+    edge = window("Edge")
+    assert edge["monitor"] == second["id"] and edge["at"] == [4000, 100], edge
+    child("Auto-reserved", parent="Edge", centered_on="Edge", bounds=(4020, 140, 500, 340),
+          requested=(700, 500), expected_size=(452, 292))
+    command(action="open", title="Partial", width=520, height=380)
+    partial = window("Partial")
+    assert partial["at"] == [5000, 740], partial
+    child("Auto-partial", parent="Partial", centered_on="Partial", bounds=(5000, 740, 280, 260),
+          requested=(700, 500), expected_size=(232, 212))
+    print("PASS second output and reserved edges", flush=True)
     assert not call("configerrors")
     (root / "results.json").write_text(json.dumps(checks, indent=2) + "\n")
     print("PASS", len(checks), "isolated initial-placement/lifecycle cases", flush=True)
-    print("SKIP multi-monitor, real app workflows, XWayland", flush=True)
+    print("SKIP real app workflows, XWayland", flush=True)
 finally:
     if fixture and fixture.poll() is None:
         fixture.terminate()

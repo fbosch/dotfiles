@@ -32,16 +32,6 @@ describe("gaming rules", function()
 		package.loaded["gaming.rules"] = nil
 	end)
 
-	it("floats Limo dialogs before size prediction and lets Limo choose their size", function()
-		local dialog = find_rule(registered_rules, function(match)
-			return match.class == "^limo$" and match.title == "^(Install Mod|Edit Prefix)$"
-		end)
-		assert.is_true(dialog.float)
-		assert.is_nil(dialog.size)
-		assert.are.equal("fullscreen maximize", dialog.suppress_event)
-		assert.is_nil(dialog.workspace)
-	end)
-
 	it("routes generic games without forcing fullscreen", function()
 		local gamescope = find_rule(registered_rules, function(match)
 			return match.class == "^(gamescope)$"

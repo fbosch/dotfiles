@@ -1,64 +1,78 @@
 local plugin = require("plugins.transient_placement")
+local popup_tag = "+" .. require("lib.window_tags").popup
 
 local M = {}
 
----@type TransientPlacementRule[]
-local rules = {
+-- Only these relationships may infer a parent from focus. Declared parents need no entry.
+local relationships = {
 	{
-		parent_class = "app.zen_browser.zen",
-		child_class = "app.zen_browser.zen-popup",
-		infer_focused_parent = true,
-		no_anim = true,
+		parent = "app.zen_browser.zen",
+		child = "app.zen_browser.zen-popup",
+		-- Zen can accept the full tiled work area before reporting its popup class.
+		effects = { size = "730 900", tag = popup_tag },
+	},
+	{ parent = "helium", child = "helium-popup", effects = { tag = popup_tag } },
+	{
+		parent = "nemo",
+		child = "zenity",
+		effects = {
+			no_blur = true,
+			border_size = 0,
+			rounding = 0,
+			no_shadow = true,
+			opacity = "1.0 override 1.0 override",
+		},
+	},
+	{ parent = "nemo", child = "org.gnome.FileRoller", effects = { no_anim = true } },
+	{ parent = "nemo", child = "org.gnome.Loupe" },
+	{
+		parent = "md.obsidian.Obsidian",
+		child = "md.obsidian.Obsidian",
+		prefixes = { "Settings - ", "Community plugins - " },
+		effects = { no_anim = true },
 	},
 	{
-		parent_class = "helium",
-		child_class = "helium-popup",
-		infer_focused_parent = true,
-		no_anim = true,
-	},
-	{
-		parent_class = "nemo",
-		child_class = "zenity",
-		infer_focused_parent = true,
-		no_anim = true,
-	},
-	{
-		parent_class = "nemo",
-		child_class = "org.gnome.FileRoller",
-		infer_focused_parent = true,
-		no_anim = true,
-	},
-	{
-		parent_class = "nemo",
-		child_class = "org.gnome.Loupe",
-		infer_focused_parent = true,
-		no_anim = true,
-	},
-	{
-		parent_class = "md.obsidian.Obsidian",
-		child_class = "md.obsidian.Obsidian",
-		child_title_prefixes = { "Settings - ", "Community plugins - " },
-		infer_focused_parent = true,
-		no_anim = true,
-	},
-	{
-		parent_class = "limo",
-		child_class = "limo",
-		child_title_prefixes = { "Install Mod", "Edit Prefix" },
-		infer_focused_parent = true,
-		no_anim = true,
+		parent = "limo",
+		child = "limo",
+		titles = { "Install Mod", "Edit Prefix" },
+		effects = { suppress_event = "fullscreen maximize" },
 	},
 }
 
+local function escape_regex(value)
+	return (value:gsub("([\\.^$|?*+()%[%]{}])", "\\%1"))
+end
+
+local function register_float(entry)
+	-- Match before Hyprland predicts a tiled size, when initial_class and initial_title are still empty.
+	local match = { class = "^" .. escape_regex(entry.child) .. "$" }
+	local titles = entry.titles or entry.prefixes
+	if titles then
+		local alternatives = {}
+		for i, title in ipairs(titles) do
+			alternatives[i] = escape_regex(title)
+		end
+		match.title = "^(" .. table.concat(alternatives, "|") .. ")" .. (entry.prefixes and ".*$" or "$")
+	end
+	local rule = { match = match, float = true }
+	for key, value in pairs(entry.effects or {}) do
+		rule[key] = value
+	end
+	hl.window_rule(rule)
+end
+
 function M.register()
-	hl.window_rule({
-		match = {
-			class = "^md\\.obsidian\\.Obsidian$",
-			title = "^(Settings|Community plugins) - .*$",
-		},
-		float = true,
-		no_anim = true,
-	})
+	local rules = {}
+	for i, entry in ipairs(relationships) do
+		register_float(entry)
+		rules[i] = {
+			parent_class = entry.parent,
+			child_class = entry.child,
+			child_title_prefixes = entry.prefixes or entry.titles,
+			infer_focused_parent = true,
+			no_anim = true,
+		}
+	end
 	return plugin.configure(rules)
 end
 

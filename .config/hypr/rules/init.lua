@@ -27,7 +27,6 @@ hl.window_rule({ match = { class = "^(discord|com\\.discordapp\\.Discord)$" }, t
 hl.window_rule({ match = { class = "^(org\\.gnome\\.Calculator)$" }, float = true, persistent_size = true })
 hl.window_rule({ match = { class = "^(org\\.gnome\\.Calendar)$" }, float = true, center = true, persistent_size = true })
 hl.window_rule({ match = { class = "^(org\\.gnome\\.TextEditor)$" }, float = true })
-hl.window_rule({ match = { class = "^(org\\.gnome\\.Loupe)$" }, float = true })
 
 -- Plexamp
 hl.window_rule({ match = { class = "Plexamp" }, float = true, size = "360 620" })
@@ -65,9 +64,6 @@ hl.window_rule({
 	match = { class = "^(nemo)$", initial_title = "^(Preparing|File Operations)$" },
 	stay_focused = true,
 })
-
--- File Roller
-hl.window_rule({ match = { class = "^(org\\.gnome\\.FileRoller)$" }, float = true, no_anim = true })
 
 -- Network Manager Connection Editor
 hl.window_rule({
@@ -108,16 +104,7 @@ hl.window_rule({ match = { class = "^(io\\.github\\.flattool\\.Warehouse)$" }, f
 -- XDG Desktop Portal GTK (File Picker)
 hl.window_rule({ match = { class = "^(xdg-desktop-portal-gtk)$" }, float = true, pin = true, no_anim = true })
 
--- Zen Browser
--- Zen can accept the full tiled work area before reporting its popup class.
-hl.window_rule({ match = { class = "^(app\\.zen_browser\\.zen-popup)$" }, float = true, size = "730 900" })
-
--- Helium Browser
-hl.window_rule({ match = { class = "^(helium-popup)$" }, float = true })
-hl.window_rule({
-	match = { class = "^(Bitwarden|app[.]zen_browser[.]zen-popup|helium-popup)$" },
-	tag = "+" .. window_tags.popup,
-})
+hl.window_rule({ match = { class = "^(Bitwarden)$" }, tag = "+" .. window_tags.popup })
 hl.window_rule({ match = { tag = window_tags.popup }, suppress_event = "maximize" })
 
 -- Floorp Browser
@@ -137,17 +124,6 @@ hl.window_rule({ match = { initial_class = "^(xfreerdp)$" }, fullscreen = true }
 
 -- Wine
 hl.window_rule({ match = { class = "^(winecfg\\.exe)$" }, float = true })
-
--- Zenity
-hl.window_rule({
-	match = { class = "^(zenity)$" },
-	float = true,
-	no_blur = true,
-	border_size = 0,
-	rounding = 0,
-	no_shadow = true,
-	opacity = "1.0 override 1.0 override",
-})
 
 -- Codex pet :)
 hl.window_rule({

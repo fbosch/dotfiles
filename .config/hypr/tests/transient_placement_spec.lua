@@ -94,18 +94,28 @@ it("configures transient relationships with opt-in focus inference", function()
 	assert.are.same({}, warnings)
 end)
 
-it("floats Obsidian dialogs early so the app chooses their size", function()
+it("registers early floating rules with the matching application effects", function()
 	require("rules.transient_placement").register()
-	assert.are.same({
-		{
-			match = {
-				class = "^md\\.obsidian\\.Obsidian$",
-				title = "^(Settings|Community plugins) - .*$",
-			},
-			float = true,
-			no_anim = true,
-		},
-	}, calls.window_rules)
+	local windows = calls.window_rules
+	assert.are.equal(7, #windows)
+	for i, configured in ipairs(calls.configured[1]) do
+		assert.is_true(windows[i].float)
+		assert.are.equal("^" .. configured.child_class:gsub("%.", "\\.") .. "$", windows[i].match.class)
+	end
+	assert.are.equal("730 900", windows[1].size)
+	assert.are.equal("+popup", windows[1].tag)
+	assert.are.equal("+popup", windows[2].tag)
+	assert.is_true(windows[3].no_blur)
+	assert.are.equal(0, windows[3].border_size)
+	assert.is_true(windows[4].no_anim)
+	assert.are.equal("^(Settings - |Community plugins - ).*$", windows[6].match.title)
+	assert.is_true(windows[6].no_anim)
+	assert.are.equal("^(Install Mod|Edit Prefix)$", windows[7].match.title)
+	assert.are.equal("fullscreen maximize", windows[7].suppress_event)
+	for i = 2, #windows do
+		assert.is_nil(windows[i].size)
+		assert.is_nil(windows[i].workspace)
+	end
 	for _, rule in ipairs(calls.configured[1]) do
 		assert.is_nil(rule.size)
 		assert.is_nil(rule.float)
