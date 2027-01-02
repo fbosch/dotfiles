@@ -259,6 +259,7 @@ try:
         "{{parent_class='x',child_class='x',unknown=true}}",
         "{{parent_class='x',child_class='x',infer_focused_parent='true'}}",
         "{{parent_class='x',child_class='x',child_title_prefixes={''}}}",
+        "{{parent_class='nemo',child_class='nemo',child_title_suffix=''}}",
         "{[2]={parent_class='x',child_class='x'}}",
         "{false}",
     ]
@@ -295,19 +296,20 @@ try:
         ("nemo", "zenity", "Confirm"),
         ("nemo", "org.gnome.FileRoller", "Archive"),
         ("nemo", "org.gnome.Loupe", "Image"),
+        ("nemo", "nemo", "Downloads Properties"),
         ("md.obsidian.Obsidian", "md.obsidian.Obsidian", "Settings - Test"),
         ("md.obsidian.Obsidian", "md.obsidian.Obsidian", "Community plugins - Test"),
         ("limo", "limo", "Install Mod"),
         ("limo", "limo", "Edit Prefix"),
     ]:
-        owner = "Owner-" + title
+        owner = "Owner-" + title + "-main"
         command(action="open", title=owner, app_id=owner_class)
         assert window(owner)["initialClass"] == owner_class
         focus(owner)
         child(title, centered_on=owner, app_id=app_id, requested=(360, 240),
               expected_size=(472, 332) if title == "Zen Browser" else (360, 240))
         command(action="close", title=owner)
-    print("PASS all seven Lua relationships", flush=True)
+    print("PASS all eight Lua relationships", flush=True)
     focus("Parent-B")
     child("Auto-declared", parent="Parent-A", centered_on="Parent-A",
           requested=(700, 500), expected_size=(472, 332))

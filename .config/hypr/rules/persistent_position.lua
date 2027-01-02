@@ -7,7 +7,7 @@ end
 hl.window_rule({
 	match = {
 		class = [=[^nemo$]=],
-		initial_title = [=[negative:^(File Operations|Preparing)$]=],
+		initial_title = [=[negative:^(File Operations|Preparing|.* Properties)$]=],
 	},
 	["persistent_position:remember"] = "nemo-main",
 })

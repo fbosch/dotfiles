@@ -2,6 +2,7 @@
 ---@field parent_class string
 ---@field child_class string
 ---@field child_title_prefixes? string[]
+---@field child_title_suffix? string
 ---@field infer_focused_parent? boolean
 ---@field no_anim? boolean
 

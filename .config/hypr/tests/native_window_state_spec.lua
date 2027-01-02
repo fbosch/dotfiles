@@ -54,7 +54,7 @@ describe("native-only window persistence", function()
 			assert.is_table(by_id[id], "missing durable identity: " .. id)
 		end
 		assert.same(
-			{ class = "^nemo$", initial_title = "negative:^(File Operations|Preparing)$" },
+			{ class = "^nemo$", initial_title = "negative:^(File Operations|Preparing|.* Properties)$" },
 			by_id["nemo-main"].match
 		)
 		assert.same({

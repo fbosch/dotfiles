@@ -85,9 +85,11 @@ it("configures transient relationships with opt-in focus inference", function()
 		{ "nemo", "org.gnome.Loupe" },
 		{ "md.obsidian.Obsidian", "md.obsidian.Obsidian" },
 		{ "limo", "limo" },
+		{ "nemo", "nemo" },
 	}, pairs)
 	assert.are.same({ "Settings - ", "Community plugins - " }, configured[6].child_title_prefixes)
 	assert.are.same({ "Install Mod", "Edit Prefix" }, configured[7].child_title_prefixes)
+	assert.are.equal(" Properties", configured[8].child_title_suffix)
 	for i = 1, 5 do
 		assert.is_nil(configured[i].child_title_prefixes)
 	end
@@ -97,7 +99,7 @@ end)
 it("registers early floating rules with the matching application effects", function()
 	require("rules.transient_placement").register()
 	local windows = calls.window_rules
-	assert.are.equal(7, #windows)
+	assert.are.equal(8, #windows)
 	for i, configured in ipairs(calls.configured[1]) do
 		assert.is_true(windows[i].float)
 		assert.are.equal("^" .. configured.child_class:gsub("%.", "\\.") .. "$", windows[i].match.class)
@@ -112,6 +114,7 @@ it("registers early floating rules with the matching application effects", funct
 	assert.is_true(windows[6].no_anim)
 	assert.are.equal("^(Install Mod|Edit Prefix)$", windows[7].match.title)
 	assert.are.equal("fullscreen maximize", windows[7].suppress_event)
+	assert.are.equal("^.* Properties$", windows[8].match.title)
 	for i = 2, #windows do
 		assert.is_nil(windows[i].size)
 		assert.is_nil(windows[i].workspace)

@@ -37,6 +37,7 @@ local relationships = {
 		titles = { "Install Mod", "Edit Prefix" },
 		effects = { suppress_event = "fullscreen maximize" },
 	},
+	{ parent = "nemo", child = "nemo", suffix = " Properties" },
 }
 
 local function escape_regex(value)
@@ -47,6 +48,9 @@ local function register_float(entry)
 	-- Match before Hyprland predicts a tiled size, when initial_class and initial_title are still empty.
 	local match = { class = "^" .. escape_regex(entry.child) .. "$" }
 	local titles = entry.titles or entry.prefixes
+	if entry.suffix then
+		match.title = "^.*" .. escape_regex(entry.suffix) .. "$"
+	end
 	if titles then
 		local alternatives = {}
 		for i, title in ipairs(titles) do
@@ -69,6 +73,7 @@ function M.register()
 			parent_class = entry.parent,
 			child_class = entry.child,
 			child_title_prefixes = entry.prefixes or entry.titles,
+			child_title_suffix = entry.suffix,
 			infer_focused_parent = true,
 			no_anim = true,
 		}

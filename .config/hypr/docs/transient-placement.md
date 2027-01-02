@@ -1,7 +1,8 @@
 # Native transient placement
 
 `rules/init.lua` registers `rules.transient_placement`. Automatic placement
-and work-area constraints require `transient-placement` 0.3.0.
+and work-area constraints require `transient-placement` 0.3.0. The current
+configuration requires 0.4.0 for title suffix matching.
 
 ## Parent selection and sizing
 
@@ -41,9 +42,13 @@ launched Loupe when Loupe doesn't declare a parent:
 { parent = "nemo", child = "org.gnome.Loupe" },
 ```
 
-Use `titles` for exact early title matches or `prefixes` for titles with
-variable suffixes. The native inference selector treats both lists as
-initial-title prefixes. Use `effects` for extra Hyprland window properties.
+Use `titles` for exact early matches, `prefixes` for titles with variable
+endings, or `suffix` for a variable item name followed by a fixed ending.
+Native inference treats `titles` and `prefixes` as initial-title prefixes.
+Nemo Properties uses the literal suffix ` Properties` because it does not
+declare a parent. The `nemo-main` persistence rule excludes the same suffix
+so it cannot restore the file manager's geometry onto the dialog.
+Use `effects` for extra Hyprland window properties.
 A successful registration replaces the policy. Passing `configure({})`
 disables both automatic placement and inference.
 
@@ -104,9 +109,10 @@ to `libtransient-placement.so`, and `TEST_GTK_LIBRARY` to an installed GTK4
 `libgtk-4.so.1`. It uses private HOME/XDG directories, checks the instance PID
 and signature before mutations, and stops the compositor and fixture on exit.
 
-Nested Hyprland `11cbc6c` passed 32 placement and lifecycle cases with
-`transient-placement` 0.3.0. GTK fixtures exercised all seven relationships,
-unlisted and nested children, explicit placement, reloads, and a second
-headless output with reserved space and a partially off-screen parent.
-The probe also checked six invalid configurations. These are synthetic
-Wayland tests, not XWayland or real application tests.
+Nested Hyprland `11cbc6c` passed 33 placement and lifecycle cases with
+`transient-placement` 0.4.0. GTK fixtures exercised all eight relationships,
+unlisted and nested children, explicit placement, reloads, a second output
+with reserved space, a partially off-screen parent, and seven malformed
+configurations. A separate nested run with both plugins and real Nemo
+restored the main window at 960 × 700 and centered Properties at its native
+500 × 546. XWayland remains unverified.
