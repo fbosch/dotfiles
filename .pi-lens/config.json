@@ -132,7 +132,10 @@
         "rootMarkers": [
           "package.json",
           ".git"
-        ]
+        ],
+        "initializationOptions": {
+          "provideFormatter": false
+        }
       },
       "eslint": {
         "name": "ESLint Language Server",
@@ -173,7 +176,14 @@
         "rootMarkers": [
           "package.json",
           ".git"
-        ]
+        ],
+        "initializationOptions": {
+          "provideFormatter": false,
+          "embeddedLanguages": {
+            "css": true,
+            "javascript": true
+          }
+        }
       },
       "lua_ls": {
         "name": "Lua Language Server",
@@ -240,22 +250,6 @@
           "stylelint.config.cjs",
           "stylelint.config.mjs"
         ]
-      }
-    },
-    "serverOverrides": {
-      "cssls": {
-        "initializationOptions": {
-          "provideFormatter": false
-        }
-      },
-      "html-custom": {
-        "initializationOptions": {
-          "provideFormatter": false,
-          "embeddedLanguages": {
-            "css": true,
-            "javascript": true
-          }
-        }
       }
     }
   },
