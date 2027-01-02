@@ -146,6 +146,12 @@ function M.register()
 	register_gamescope_rules()
 	register_steam_rules()
 	register_game_rules()
+	-- initial_class and initial_title arrive too late to prevent a tiled size suggestion.
+	hl.window_rule({
+		match = { class = "^limo$", title = "^(Install Mod|Edit Prefix)$" },
+		float = true,
+		suppress_event = "fullscreen maximize",
+	})
 	-- SteamGridDB's browser-extension companion needs to stay above the Steam client.
 	hl.window_rule({ match = { class = "^(SGDBoop)$" }, float = true, pin = true })
 end

@@ -40,9 +40,12 @@ config.write_text(
     "hl.window_rule({match={initial_title='^Parent-A$'},float=true,size='520 380',move='100 80'})\n"
     "hl.window_rule({match={initial_title='^Parent-B$'},float=true,size='500 350',move='650 80'})\n"
     "hl.window_rule({match={initial_title='^Child-.*$'},float=true,size='240 140'})\n"
+    "hl.window_rule({match={initial_title='^Child-zen$'},size='730 900'})\n"
+    "hl.window_rule({match={initial_title='^Child-minimum$'},min_size='485 160'})\n"
+    "hl.window_rule({match={title='^Native-.*$'},float=true})\n"
     "hl.window_rule({match={initial_title='^Child-explicit$'},move='30 40'})\n"
     "hl.on('window.open',function(w)\n"
-    " if w.initial_title and w.initial_title:sub(1,6)=='Child-' then\n"
+    " if w.initial_title and (w.initial_title:match('^Child%-') or w.initial_title:match('^Native%-')) then\n"
     f"  local f=assert(io.open({json.dumps(str(opened))},'a'))\n"
     "  f:write(w.initial_title,'|',w.at.x,'|',w.at.y,'|',w.size.x,'|',w.size.y,'\\n'); f:close()\n"
     " end\n"
@@ -132,9 +135,9 @@ def initial(title):
     raise AssertionError("no first-open geometry for " + title)
 
 
-def child(title, parent=None, centered_on=None):
+def child(title, parent=None, centered_on=None, *, requested=(60, 40), expected_size=(240, 140)):
     lua("hl.config({animations={enabled=" + ("true" if centered_on else "false") + "}})")
-    command(action="open", title=title, parent=parent)
+    command(action="open", title=title, parent=parent, width=requested[0], height=requested[1])
     current = window(title)
     geometry = initial(title)
     if centered_on:
@@ -145,7 +148,8 @@ def child(title, parent=None, centered_on=None):
         ]
         assert all(abs(a - b) <= 1 for a, b in zip(geometry[:2], expected, strict=True)), (title, geometry, expected)
         assert all(abs(a - b) <= 1 for a, b in zip(current["at"], expected, strict=True)), (title, current, expected)
-        assert current["size"] == [240, 140], (title, current["size"])
+        assert geometry[2:] == list(expected_size), (title, geometry, expected_size)
+        assert current["size"] == list(expected_size), (title, current["size"], expected_size)
         assert current.get("floating") is True
     checks.append({"title": title, "initial": geometry, "final_at": current["at"],
                    "final_size": current["size"], "centered_on": centered_on})
@@ -197,7 +201,37 @@ try:
     focus("Parent-A")
     child("Child-inferred", centered_on="Parent-A")
     focus("Parent-B")
+    probe = "hl.plugin.transient_placement.probe_size"
+    lua(f"assert({probe}() == 'idle')")
+    lua(f"assert({probe}({json.dumps(class_name)},'Child-declared') == 'armed')")
+    child("Child-unrelated", parent="Parent-A", centered_on="Parent-A")
+    lua(f"assert({probe}() == 'armed')")
     child("Child-declared", parent="Parent-A", centered_on="Parent-A")
+    # hyprctl eval only reports success, not the Lua return value.
+    result_path = root / "probe.txt"
+    lua(f"local f=assert(io.open({json.dumps(str(result_path))},'w'));f:write({probe}());f:close()")
+    report = result_path.read_text()
+    print("SIZE_PROBE", report, flush=True)
+    for field in ("acked=0x0", "client=60x40", "min=", "max=", "parent=declared",
+                  "parent_size=520x380", "size_rule=true", "layout=240x140",
+                  "opened=240x140", "fullscreen=0", "fullscreen_client=0"):
+        assert field in report, (field, report)
+    lua(f"assert({probe}('', 'Natural') == nil)")
+    lua(f"assert({probe}({json.dumps(class_name)},'Natural') == 'armed')")
+    command(action="open", title="Natural", parent="Parent-A", width=315, height=205)
+    natural = window("Natural")
+    assert natural["floating"] and natural["size"] == [315, 205], natural
+    lua(f"local s={probe}();assert(s:find('client=315x205') and s:find('size_rule=false') "
+        "and s:find('layout=315x205') and s:find('opened=315x205'), s)")
+    command(action="close", title="Natural")
+    lua(f"assert({probe}(nil) == 'idle')")
+    configure(class_name, prefixes=["Child-", "Native-"])
+    focus("Parent-A")
+    child("Child-zen", centered_on="Parent-A", expected_size=(472, 332))
+    child("Native-small", parent="Parent-A", centered_on="Parent-A", requested=(315, 205), expected_size=(315, 205))
+    child("Native-wide", parent="Parent-A", centered_on="Parent-A", requested=(640, 205), expected_size=(472, 205))
+    child("Native-tall", parent="Parent-A", centered_on="Parent-A", requested=(315, 450), expected_size=(315, 332))
+    child("Child-minimum", parent="Parent-A", centered_on="Parent-A", expected_size=(485, 160))
     configure(class_name, infer=False)
     focus("Parent-A")
     child("Child-declared-no-inference", parent="Parent-A", centered_on="Parent-A")

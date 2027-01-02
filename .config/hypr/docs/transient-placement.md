@@ -1,15 +1,17 @@
 # Native transient placement
 
-`rules/init.lua` registers `rules.transient_placement`. Production runs
-`transient-placement` 0.1.0; the old late-placement Lua handler is not registered.
-Future plugin changes still require isolated validation before production loading.
+`rules/init.lua` registers `rules.transient_placement`. Parent-relative sizing
+requires `transient-placement` 0.2.0. Validate plugin changes in isolation
+before loading them in production.
 
 ## Configuration ownership
 
-`rules/transient_placement.lua` contains the six existing parent-child
-relationships and the Obsidian floating-size rule. App selectors, floating
-rules, sizes, and monitor routing remain in Lua. The plugin only selects a
-parent and supplies the initial centered position before floating layout.
+`rules/transient_placement.lua` defines the parent-child relationships.
+The floating rules in that module, `rules/init.lua`, and `gaming/rules.lua`
+match by `class` and, where needed, `title` so apps can choose their own
+sizes. Hyprland predicts a tiled size before it sets `initial_class` and
+`initial_title`. The plugin centers each child over its parent during the
+first floating layout.
 
 The adapter in `plugins/transient_placement.lua` loads the path from
 `HYPR_TRANSIENT_PLACEMENT_PLUGIN`. It configures the plugin only after
@@ -43,6 +45,32 @@ that the focused window launched the child.
 The tested browser popups, Obsidian Settings, and Nemo-launched viewers did not
 declare parents. Obsidian's Community plugins catalogue opens inside Settings,
 not in a separate matching window. Zenity parent tracing remains unverified.
+
+## Trace a dialog's initial size
+
+Use a compositor with the diagnostic plugin build loaded. The probe observes
+one opening without changing placement or sizing. It also works for windows
+without placement rules.
+
+1. Run `hyprctl repl` in the session you want to inspect.
+2. Enter `hl.plugin.transient_placement.probe_size("limo", "Install Mod")`.
+   The exact initial class and title must match. The probe returns `armed`.
+3. Open the dialog.
+4. Enter `hl.plugin.transient_placement.probe_size()` to read the report.
+5. Enter `hl.plugin.transient_placement.probe_size(nil)` to clear it.
+
+On Wayland, `acked` is the configure size acknowledged at map time. A zero
+dimension leaves that axis to the client. `client` is the geometry the client
+submitted. Neither value reveals an application author's default. Hyprland
+normalizes the `min` and `max` hints and may report a large default maximum.
+`parent` describes the declared parent, not a guess based on focus.
+
+Compare `client` with `layout` after the first layout and `opened` after
+fullscreen processing. `size_rule=true` means a size rule was present.
+`fullscreen` and `fullscreen_client` report compositor and client modes:
+0 for neither, 1 for maximized, 2 for fullscreen. The probe does not track
+later resizes. It keeps one report in memory until cleared, replaced, or
+unloaded.
 
 ## Activation
 

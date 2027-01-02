@@ -67,11 +67,10 @@ after_each(function()
 	package.loaded["plugins.transient_placement"] = nil
 end)
 
-it("configures only the six existing relationships with opt-in focus inference", function()
+it("configures transient relationships with opt-in focus inference", function()
 	assert.is_true(require("rules.transient_placement").register())
 	assert.are.same({ plugin_path }, calls.loaded)
 	local configured = calls.configured[1]
-	assert.are.equal(6, #configured)
 	local pairs = {}
 	for _, rule in ipairs(configured) do
 		assert.is_true(rule.infer_focused_parent)
@@ -85,24 +84,25 @@ it("configures only the six existing relationships with opt-in focus inference",
 		{ "nemo", "org.gnome.FileRoller" },
 		{ "nemo", "org.gnome.Loupe" },
 		{ "md.obsidian.Obsidian", "md.obsidian.Obsidian" },
+		{ "limo", "limo" },
 	}, pairs)
 	assert.are.same({ "Settings - ", "Community plugins - " }, configured[6].child_title_prefixes)
+	assert.are.same({ "Install Mod", "Edit Prefix" }, configured[7].child_title_prefixes)
 	for i = 1, 5 do
 		assert.is_nil(configured[i].child_title_prefixes)
 	end
 	assert.are.same({}, warnings)
 end)
 
-it("keeps Obsidian floating and sizing policy in Lua", function()
+it("floats Obsidian dialogs early so the app chooses their size", function()
 	require("rules.transient_placement").register()
 	assert.are.same({
 		{
 			match = {
 				class = "^md\\.obsidian\\.Obsidian$",
-				initial_title = "^(Settings|Community plugins) - .*$",
+				title = "^(Settings|Community plugins) - .*$",
 			},
 			float = true,
-			size = "970 1050",
 			no_anim = true,
 		},
 	}, calls.window_rules)

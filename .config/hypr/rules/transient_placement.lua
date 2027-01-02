@@ -41,16 +41,22 @@ local rules = {
 		infer_focused_parent = true,
 		no_anim = true,
 	},
+	{
+		parent_class = "limo",
+		child_class = "limo",
+		child_title_prefixes = { "Install Mod", "Edit Prefix" },
+		infer_focused_parent = true,
+		no_anim = true,
+	},
 }
 
 function M.register()
 	hl.window_rule({
 		match = {
 			class = "^md\\.obsidian\\.Obsidian$",
-			initial_title = "^(Settings|Community plugins) - .*$",
+			title = "^(Settings|Community plugins) - .*$",
 		},
 		float = true,
-		size = "970 1050",
 		no_anim = true,
 	})
 	return plugin.configure(rules)
