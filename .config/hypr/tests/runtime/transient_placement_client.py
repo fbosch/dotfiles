@@ -5,6 +5,7 @@ import json
 import os
 import select
 import sys
+import time
 
 gtk = ctypes.CDLL(os.environ["TEST_GTK_LIBRARY"])
 pointer = ctypes.c_void_p
@@ -29,13 +30,14 @@ present = bind("gtk_window_present", [pointer])
 destroy = bind("gtk_window_destroy", [pointer])
 iterate = bind("g_main_context_iteration", [pointer, ctypes.c_int], ctypes.c_int)
 windows = {}
+interval = 0.0005 if os.getenv("TP_BENCHMARK") else 0.01
 print("ready", flush=True)
 # TextIOWrapper can prefetch the next command and leave select waiting on an empty pipe.
 with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as commands:
     while True:
         while iterate(None, False):
             pass
-        if not select.select([commands], [], [], 0.01)[0]:
+        if not select.select([commands], [], [], interval)[0]:
             continue
         line = commands.readline()
         if not line:
@@ -51,6 +53,8 @@ with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as commands:
             set_decorated(window, False)
             if command.get("parent"):
                 set_parent(window, windows[command["parent"]])
+            if command.get("timed"):
+                print(time.monotonic_ns(), flush=True)
             present(window)
         elif command["action"] == "close":
             destroy(windows.pop(command["title"]))

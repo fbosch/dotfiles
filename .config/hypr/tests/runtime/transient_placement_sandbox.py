@@ -9,6 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
+benchmark = sys.argv[1:] == ["--benchmark"]
+if not __debug__:
+    raise RuntimeError("Sandbox safety checks require Python assertions")
 root = Path(tempfile.mkdtemp(prefix="tp."))
 print("ARTIFACTS", root, flush=True)
 primary_signature = os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
@@ -50,12 +53,14 @@ config.write_text(
     "hl.window_rule({match={initial_title='^Child-minimum$'},min_size='485 160'})\n"
     "hl.window_rule({match={title='^Native-.*$'},float=true})\n"
     "hl.window_rule({match={initial_title='^Child-explicit$'},move='30 40'})\n"
+    + ("" if benchmark else (
     "hl.on('window.open',function(w)\n"
     " if w.initial_title then\n"
     f"  local f=assert(io.open({json.dumps(str(opened))},'a'))\n"
     "  f:write(w.initial_title,'|',w.at.x,'|',w.at.y,'|',w.size.x,'|',w.size.y,'\\n'); f:close()\n"
     " end\n"
     "end)\n"
+    ))
 )
 proc = None
 fixture = None
@@ -161,7 +166,9 @@ def child(title, parent=None, centered_on=None, *, requested=(60, 40), expected_
         assert current["size"] == list(expected_size), (title, current["size"], expected_size)
         assert current.get("floating") is True
     checks.append({"title": title, "initial": geometry, "final_at": current["at"],
-                   "final_size": current["size"], "centered_on": centered_on})
+                   "final_size": current["size"], "centered_on": centered_on, "floating": current["floating"],
+                   "fullscreen": current["fullscreen"], "fullscreen_client": current["fullscreenClient"],
+                   "monitor": current["monitor"], "workspace": current["workspace"]["name"]})
     command(action="close", title=title)
     for _ in range(80):
         if not any(w["title"] == title for w in clients()):
@@ -187,20 +194,28 @@ try:
     assert any(w["instance"] == signature and w["pid"] == proc.pid for w in instances)
     assert not call("configerrors")
     print("VERSION", call("version").splitlines()[0], flush=True)
-    call("plugin", "load", str(plugin))
-    lua("assert(hl.plugin.transient_placement.configure({}))")
+    if not benchmark or os.environ["TP_MODE"] != "unloaded":
+        call("plugin", "load", str(plugin))
+        lua("assert(hl.plugin.transient_placement.configure({}))")
     monitors = json.loads(call("-j", "monitors"))
     assert len(monitors) == 1 and monitors[0]["width"] >= 650 and monitors[0]["height"] >= 500, monitors
     display = next(p for p in root.glob("wayland-*") if p.is_socket())
     fixture = subprocess.Popen(
         [sys.executable, str(Path(__file__).with_name("transient_placement_client.py"))],
         env={**env, "WAYLAND_DISPLAY": str(display), "GDK_BACKEND": "wayland",
-             "TEST_GTK_LIBRARY": str(gtk_library)},
+             "TEST_GTK_LIBRARY": str(gtk_library),
+             **({"TP_BENCHMARK": "1", "GSK_RENDERER": "cairo"} if benchmark else {})},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=fixture_log, text=True,
     )
     assert fixture.stdout is not None
     assert select.select([fixture.stdout], [], [], 5)[0], "fixture readiness timed out"
     assert fixture.stdout.readline().strip() == "ready", "fixture startup failed"
+    if benchmark:
+        import runpy
+
+        driver = Path(__file__).resolve().parents[2] / "benchmarks/transient_placement.py"
+        runpy.run_path(str(driver))["measure"](root, proc, fixture, call, lua, command)
+        raise SystemExit(0)
     command(action="open", title="Parent-A", width=520, height=380)
     a = window("Parent-A")
     command(action="open", title="Parent-B", width=500, height=350)
@@ -238,6 +253,8 @@ try:
     focus("Parent-A")
     child("Child-zen", centered_on="Parent-A", expected_size=(472, 332))
     child("Native-small", parent="Parent-A", centered_on="Parent-A", requested=(315, 205), expected_size=(315, 205))
+    child("Native-boundary", parent="Parent-A", centered_on="Parent-A", requested=(472, 332), expected_size=(472, 332))
+    child("Native-over-by-one", parent="Parent-A", centered_on="Parent-A", requested=(473, 333), expected_size=(472, 332))
     child("Native-wide", parent="Parent-A", centered_on="Parent-A", requested=(640, 205), expected_size=(472, 205))
     child("Native-tall", parent="Parent-A", centered_on="Parent-A", requested=(315, 450), expected_size=(315, 332))
     child("Child-minimum", parent="Parent-A", centered_on="Parent-A", expected_size=(485, 160))
@@ -341,6 +358,8 @@ try:
     assert partial["at"] == [5000, 740], partial
     child("Auto-partial", parent="Partial", centered_on="Partial", bounds=(5000, 740, 280, 260),
           requested=(700, 500), expected_size=(232, 212))
+    child("Auto-partial-small", parent="Partial", centered_on="Partial", bounds=(5000, 740, 280, 260),
+          requested=(160, 120), expected_size=(160, 120))
     print("PASS second output and reserved edges", flush=True)
     assert not call("configerrors")
     (root / "results.json").write_text(json.dumps(checks, indent=2) + "\n")

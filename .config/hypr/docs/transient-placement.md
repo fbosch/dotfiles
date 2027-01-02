@@ -109,10 +109,46 @@ to `libtransient-placement.so`, and `TEST_GTK_LIBRARY` to an installed GTK4
 `libgtk-4.so.1`. It uses private HOME/XDG directories, checks the instance PID
 and signature before mutations, and stops the compositor and fixture on exit.
 
-Nested Hyprland `11cbc6c` passed 33 placement and lifecycle cases with
-`transient-placement` 0.4.0. GTK fixtures exercised all eight relationships,
-unlisted and nested children, explicit placement, reloads, a second output
-with reserved space, a partially off-screen parent, and seven malformed
-configurations. A separate nested run with both plugins and real Nemo
-restored the main window at 960 × 700 and centered Properties at its native
-500 × 546. XWayland remains unverified.
+## Benchmark and compare placement
+
+Use release builds compiled for the same Hyprland revision. Set
+`TEST_HYPRLAND_DIR` and `TEST_GTK_LIBRARY` as above. Set `BASELINE` and
+`CANDIDATE` to the two absolute `libtransient-placement.so` paths. Run from
+`~/dotfiles` with the desktop layout and load held steady:
+
+```sh
+python3 .config/hypr/benchmarks/transient_placement.py \
+  --baseline "$BASELINE" --candidate "$CANDIDATE" --controls \
+  --runs 4 --samples 150 --warmup 10
+```
+
+The driver starts a fresh private compositor for each build and control.
+It compares first and final placement before benchmarking, then alternates
+run order. Each round checks every measured opening against its counterpart.
+The unloaded and disabled controls use the same early window rules as the
+active builds. The benchmark excludes startup and warmup from map latency.
+
+The printed results directory contains `summary.json` with pooled p50, p95
+and p99 in microseconds. `map_us` measures GTK presentation through receipt
+of Hyprland's `window.open` event, not time to the first visible frame.
+`sessions.json` retains per-run percentiles, compositor CPU time per open/close
+cycle, RSS snapshots, idle CPU time and reload plus setup times. The 100-window
+case includes compositor work unrelated to placement. Compare repeated rounds
+before attributing a change to the plugin.
+
+For callback timing, build both revisions with `-DTP_BENCHMARK=ON` and
+repeat with `--profile`. Never deploy those builds. `callback_us` covers
+`openEarly`, `selection_us` covers entry through rule selection or early exit,
+and `geometry_us` covers the final geometry decision and expression setup.
+`to_open_us` measures the interval from callback return to the plugin's
+`window.open` listener, including Hyprland's layout work. Timings are nested,
+not additive. Use uninstrumented builds for end-to-end comparisons.
+
+### Verified behavior
+
+On Hyprland `11cbc6c`, 0.4.0 and 0.4.1 produced identical results in 36
+nested regression cases and 4,200 paired openings. GTK fixtures covered all
+eight relationships, padding boundaries, nested children, reloads, reserved
+space and partially visible parents on a second output. With persistence
+enabled, real Nemo Properties opened at 500 × 546 at (290, 157) on both
+builds, centered on its 960 × 700 parent. XWayland remains unverified.
